@@ -2,6 +2,15 @@
 import type { Studio, Voice } from '../contracts/api'
 import type { StartMode } from '../contracts/types'
 
+let mountedDependencies:
+  | {
+      ctx: AudioContext
+      studio: Studio
+      voice: Voice
+      media: { camera: boolean; mic: boolean }
+    }
+  | undefined
+
 export function showStart(root: HTMLElement): Promise<StartMode> {
   root.innerHTML = `
     <main data-start-screen aria-labelledby="airchestra-title">
@@ -62,6 +71,9 @@ export function mountUI(
     media: { camera: boolean; mic: boolean }
   },
 ): void {
+  // Retain the wired dependencies for the page lifetime so the mic stream stays alive.
+  mountedDependencies = deps
+  const retainedDependencies = mountedDependencies
   const mode = root.dataset.startMode === 'devices' ? 'devices' : 'keyboard'
   root.querySelector('[data-start-screen]')?.remove()
   root.querySelector('[data-studio-status]')?.remove()
@@ -71,12 +83,12 @@ export function mountUI(
   status.innerHTML = `
     <h1>Airchestra</h1>
     <p>Started in ${mode} mode</p>
-    <p>Camera: ${deps.media.camera ? 'on' : 'off'}</p>
-    <p>Microphone: ${deps.media.mic ? 'on' : 'off'}</p>
+    <p>Camera: ${retainedDependencies.media.camera ? 'on' : 'off'}</p>
+    <p>Microphone: ${retainedDependencies.media.mic ? 'on' : 'off'}</p>
   `
   root.append(status)
 
-  void deps.ctx
-  void deps.studio
-  void deps.voice
+  void retainedDependencies.ctx
+  void retainedDependencies.studio
+  void retainedDependencies.voice
 }

@@ -5,6 +5,7 @@ import type { InstrumentRack, Studio, Voice } from './contracts/api'
 import type { StartMode } from './contracts/types'
 import { startAirchestra } from './main'
 import { mountUI as mountUIStub, showStart } from './ui'
+import uiSource from './ui/index.ts?raw'
 import { createVoice as createVoiceStub } from './voice'
 
 vi.mock('tone', () => ({ setContext: vi.fn() }))
@@ -116,6 +117,24 @@ describe('voice stub', () => {
 
     expect(voice.level()).toBe(0)
     expect(getAudioTracks).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('mountUI lifetime ownership', () => {
+  it('retains the voice dependency in a module-level page owner', () => {
+    const root = document.createElement('div')
+    const harness = createHarness('keyboard')
+
+    mountUIStub(root, {
+      ctx: harness.ctx,
+      studio: harness.studio,
+      voice: harness.voice,
+      media: { camera: false, mic: true },
+    })
+
+    expect(uiSource).toContain('let mountedDependencies:')
+    expect(uiSource).toContain('mountedDependencies = deps')
+    expect(uiSource).not.toContain('void deps.voice')
   })
 })
 
