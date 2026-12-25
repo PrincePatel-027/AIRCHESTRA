@@ -1,0 +1,134 @@
+name: Bug report
+description: Report a reproducible defect or suspected regression in Airchestra.
+title: "[BUG] "
+labels:
+  - "type:bug"
+  - "status:reported"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search existing issues before filing. Report one defect per issue; the maintainer will confirm severity, priority and ownership.
+        For a potential vulnerability, secret exposure, or private media leak, contact Prince privately rather than publishing sensitive evidence. Do not attach webcam frames, microphone takes, personal data or API keys.
+        See docs/STATUS.md for issue states and docs/TROUBLESHOOTING.md for safe checks.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before reporting
+      options:
+        - label: I searched for a duplicate and removed sensitive information from this report.
+          required: true
+  - type: dropdown
+    id: lane
+    attributes:
+      label: Suspected owning lane
+      description: Use docs/TASKS.md; the maintainer confirms ownership.
+      options:
+        - L0 Foundation and contracts
+        - L1 Vision and prediction
+        - L2 Sound and samples
+        - L3 Studio and export
+        - L4 Voice
+        - L5 Lyrics server (optional)
+        - L6 UI
+        - L7 Bench and report
+        - Cross-lane or unknown
+    validations:
+      required: true
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Proposed severity
+      description: Severity is impact, not schedule priority (see STATUS.md).
+      options:
+        - S1 Critical
+        - S2 Major
+        - S3 Moderate
+        - S4 Minor
+        - Needs triage
+    validations:
+      required: true
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Proposed priority
+      options:
+        - P0 Critical checkpoint or urgent maintainer action
+        - P1 Active milestone
+        - P2 Planned
+        - P3 Backlog
+        - Needs triage
+    validations:
+      required: true
+  - type: input
+    id: references
+    attributes:
+      label: Requirement and task references
+      description: Existing PRD US-ID, TASKS coordinate/done-when clause, TECH_SPEC section, or unknown if not identified.
+      placeholder: "US-2; L1.4; TECH_SPEC §6.3"
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Affected revision and environment
+      description: Include branch, commit SHA or deployed version, Chrome/Brave version, OS, relevant hardware, prediction setting, flags, instrument and fixture if applicable. Do not guess.
+      placeholder: |
+        Branch / SHA or URL:
+        OS / browser:
+        Instrument / flags:
+        Camera / audio setup:
+        First observed / last known good (if known):
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal steps to reproduce
+      description: Use the smallest reliable flow; name the relevant fixture or stub. If intermittent, state frequency or conditions.
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+        Observed frequency:
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+      description: Cite the affected acceptance criterion or contract, not a proposed change in scope.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour and impact
+      description: Describe the observable failure and whether a safe workaround exists.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Sanitized evidence
+      description: Include error class, console/CI log, test name, approved fixture, screenshot without personal content, or explain why evidence is unavailable.
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Cross-lane dependencies or suspected cause
+      description: Separate observations from hypotheses. Do not modify another lane or a frozen contract.
+    validations:
+      required: false
+  - type: textarea
+    id: verification
+    attributes:
+      label: Proposed verification
+      description: State how to demonstrate the expected behaviour and what regression test should prevent recurrence.
+    validations:
+      required: true
+  - type: markdown
+    attributes:
+      value: |
+        Maintainer/assignee adds triage decision, actual lane, confirmed priority/severity, reproduction result, root cause, fixing PR and regression/integration evidence in comments. Use "Refs #..." in PRs while verification remains pending; Prince closes after verification with evidence.

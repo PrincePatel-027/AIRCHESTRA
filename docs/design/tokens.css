@@ -1,0 +1,120 @@
+/* Airchestra design reference v0 (candidate). CSS values only, no application logic.
+   Copy to src/styles/tokens.css after maintainer review. Use semantic names in components.
+   System fonts, no remote assets. Dark is default; data-theme="light" overrides. */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --color-bg: #101417;
+  --color-surface: #171d22;
+  --color-surface-raised: #20282f;
+  --color-surface-hover: #29343b;
+  --color-border: #38454e;
+  --color-border-strong: #73828d;
+  --color-text: #edf3f4;
+  --color-muted: #a7b5be;
+  --color-accent: #76e0c5;
+  --color-accent-ink: #0d2724;
+  --color-accent-tint: #24463f;
+  --color-focus: #7fecdd;
+  --color-danger: #ff9d9d;
+  --color-danger-tint: #432b30;
+  --color-warning: #f0c583;
+  --color-warning-tint: #413929;
+  --color-success: #91d6a9;
+  --color-info: #abcaff;
+  --color-stage: #101c23;
+  --color-stage-grid: #293a43;
+  --color-stage-text: #e1f3ef;
+  --color-stage-muted: #acbec5;
+  --color-stage-line: #7ddbca;
+  --color-stage-pad: #244a46;
+  --color-stage-active: #a1ffe5;
+  --color-stage-ink: #102b26;
+  --color-track-1: #76d3be;
+  --color-track-2: #f2c482;
+  --color-track-3: #b7b5f5;
+  --color-track-4: #91bbef;
+  --color-track-ink: #14272c;
+  --color-overlay: rgb(5 12 16 / 78%);
+  --shadow-panel: 0 14px 38px rgb(0 0 0 / 24%);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --color-bg: #eef2f2;
+  --color-surface: #ffffff;
+  --color-surface-raised: #f2f6f6;
+  --color-surface-hover: #e4ebed;
+  --color-border: #c3cfd2;
+  --color-border-strong: #6e808a;
+  --color-text: #17282d;
+  --color-muted: #52656f;
+  --color-accent: #146c5c;
+  --color-accent-ink: #ffffff;
+  --color-accent-tint: #d8eee7;
+  --color-focus: #096f61;
+  --color-danger: #a5253a;
+  --color-danger-tint: #fae7ea;
+  --color-warning: #80561b;
+  --color-warning-tint: #f8e9d1;
+  --color-success: #206b46;
+  --color-info: #285e9f;
+  /* Stage uses the same dark reference palette, because it represents a video plane. */
+  --color-stage: #101c23;
+  --color-stage-grid: #293a43;
+  --color-stage-text: #e1f3ef;
+  --color-stage-muted: #acbec5;
+  --color-stage-line: #7ddbca;
+  --color-stage-pad: #244a46;
+  --color-stage-active: #a1ffe5;
+  --color-stage-ink: #102b26;
+  --color-track-1: #76d3be;
+  --color-track-2: #f2c482;
+  --color-track-3: #b7b5f5;
+  --color-track-4: #91bbef;
+  --color-track-ink: #14272c;
+  --color-overlay: rgb(15 28 33 / 65%);
+  --shadow-panel: 0 14px 38px rgb(24 46 53 / 13%);
+}
+
+:root {
+  --font-ui: Inter, "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-md: 16px;
+  --text-lg: 20px;
+  --text-xl: 28px;
+  --text-display: 36px;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --leading-tight: 1.25;
+  --leading-body: 1.55;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+  --control-height: 36px;
+  --control-comfort: 44px;
+  --focus-width: 2px;
+  --focus-offset: 3px;
+  --motion-fast: 120ms;
+  --motion-normal: 180ms;
+  --stage-ratio: 4 / 3;
+  --sidebar-width: 248px;
+  --inspector-width: 292px;
+  --track-label-width: 212px;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --motion-fast: 0ms; --motion-normal: 0ms; }
+}

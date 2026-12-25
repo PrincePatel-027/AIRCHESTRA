@@ -1,0 +1,111 @@
+name: Feature or improvement request
+description: Propose a feature, engineering improvement, or scoped documentation change.
+title: "[REQUEST] "
+labels:
+  - "type:feature"
+  - "status:reported"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check PLAN.md for scope and cut order; existing requirements live in PRD.md and lane acceptance criteria live in TASKS.md.
+        Submitting a request is not approval to implement. Contract changes require Prince's decision in DECISIONS.md before contracts or dependent code are changed.
+        Do not include secrets, private recordings, personal data or confidential assets.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before requesting
+      options:
+        - label: I checked for an existing issue and reviewed the relevant PLAN/PRD/TASKS sections.
+          required: true
+  - type: dropdown
+    id: request_type
+    attributes:
+      label: Request category
+      options:
+        - Existing scoped feature or task
+        - Improvement to existing behaviour
+        - Documentation or infrastructure
+        - Contract change request
+        - New scope proposal (approval needed)
+    validations:
+      required: true
+  - type: dropdown
+    id: lane
+    attributes:
+      label: Proposed owning lane
+      options:
+        - L0 Foundation and contracts
+        - L1 Vision and prediction
+        - L2 Sound and samples
+        - L3 Studio and export
+        - L4 Voice
+        - L5 Lyrics server (optional)
+        - L6 UI
+        - L7 Bench and report
+        - Cross-lane or unknown
+    validations:
+      required: true
+  - type: input
+    id: references
+    attributes:
+      label: Existing requirement or task
+      placeholder: "US-7 / L3.3 / PLAN §5; or none (new proposal)"
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem and intended outcome
+      description: Who benefits, what problem exists, and why the current specified behaviour is insufficient?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed scope and exclusions
+      description: Describe a bounded change; identify explicitly what remains unchanged. Do not silently shrink product scope.
+    validations:
+      required: true
+  - type: textarea
+    id: contracts
+    attributes:
+      label: Contract, dependencies and risks
+      description: Name affected paths, event/types/interface, other lanes, resource/privacy risks and approvals needed; say none if not applicable.
+    validations:
+      required: true
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Proposed priority
+      options:
+        - P0 Critical checkpoint or urgent maintainer action
+        - P1 Active milestone
+        - P2 Planned
+        - P3 Backlog
+        - Needs triage
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Proposed acceptance criteria and verification
+      description: List observable outcomes, proposed tests and evidence. Existing TASKS gates remain authoritative; new or changed criteria require maintainer approval there.
+      placeholder: |
+        - Given ...
+        - When ...
+        - Then ...
+        - Regression or manual verification:
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives and supporting evidence
+      description: Explain other options considered, tradeoffs, references or mockups; sanitize attachments.
+    validations:
+      required: false
+  - type: markdown
+    attributes:
+      value: |
+        Prince confirms scope, owner, priority and the approved TASKS/DECISIONS reference before work is assigned. If the category is a task, documentation or contract request, replace the default feature label with the corresponding type label during triage.

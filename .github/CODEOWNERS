@@ -1,0 +1,51 @@
+# Airchestra review routing (Priority 1, provisional)
+# Prince's previously supplied GitHub identity: @PrincePatel-027.
+# Before enabling, Prince must confirm the handle is the intended owner,
+# has write permission in the actual repository, and review routing works.
+# TASKS.md is authoritative for lane editing responsibilities, not this file.
+# Code owners request review; they do not grant write access or automatically
+# prevent cross-lane edits. Configure repository rules and check PRs manually.
+# All paths initially route to Prince because actual agent/teammate GitHub
+# collaborator handles were not supplied. Add verified accounts only after
+# explicit approval; keep Prince on each line for his merge-review policy.
+# Put specific patterns after the catch-all.
+
+* @PrincePatel-027
+
+# L0: foundation, shared contracts, and repository governance
+/.github/ @PrincePatel-027
+/scripts/ @PrincePatel-027
+/src/contracts/ @PrincePatel-027
+/src/main.ts @PrincePatel-027
+/public/models/ @PrincePatel-027
+/public/mediapipe/ @PrincePatel-027
+/public/_headers @PrincePatel-027
+/AGENTS.md @PrincePatel-027
+/AIRCHESTRA_CONTEXT.txt @PrincePatel-027
+/CHANGELOG.md @PrincePatel-027
+/docs/ @PrincePatel-027
+/docs/INSTRUMENTS.md @PrincePatel-027
+
+# L1: vision and prediction (Prince)
+/src/vision/ @PrincePatel-027
+
+# L2: sound and licensed samples (Vraj)
+/src/sound/ @PrincePatel-027
+/public/samples/ @PrincePatel-027
+
+# L3: studio core and export (Prince)
+/src/studio/ @PrincePatel-027
+
+# L4: voice (Prince)
+/src/voice/ @PrincePatel-027
+
+# L5: optional lyrics server (Prince)
+/server/ @PrincePatel-027
+
+# L6: UI and styles (Vraj)
+/src/ui/ @PrincePatel-027
+/src/styles/ @PrincePatel-027
+
+# L7: benchmark and report (Vraj; Prince backup)
+/bench/ @PrincePatel-027
+/docs/report/ @PrincePatel-027

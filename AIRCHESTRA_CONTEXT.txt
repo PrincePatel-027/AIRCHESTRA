@@ -1,0 +1,273 @@
+AIRCHESTRA - CONTEXT FOR AI AGENTS
+Written 2026-12-24; Priority 1 operations, Priority 0 Rounds 1–2, Priority 2 and two-person execution.
+Read AGENTS.md, this file, docs/STATUS.md and docs/HANDOFF.md first,
+then the lane documents listed in section 4.
+
+======================================================================
+1. THE IDEA IN ONE PARAGRAPH
+======================================================================
+
+Airchestra ("air" + "orchestra") is a browser music studio you play with your
+hands on a webcam and with your voice on the mic. No instrument, no
+install, no MIDI controller: a laptop is the instrument.
+
+- Six instruments played in the air: tabla, drum kit, keys (working by
+  day 10), guitar, sitar, theremin (by day 16). Enable in stages; all six
+  remain mandatory for final completion.
+- Four ways of playing: strike (tabla, drums, keys), strum (guitar),
+  pluck with meend / pitch slide (sitar), continuous (theremin).
+- The core contribution: HIT PREDICTION. Some reviewed zone-trigger
+  examples react after detecting movement; no universal latency or
+  measured competitor comparison is established. Airchestra fits
+  motion and schedules discrete hits toward the predicted crossing.
+  Ghosts may already sound before cancel; suppress the tail, measure
+  actual outcomes, and keep prediction switchable.
+- Planned strike measurement: separate audible prediction-on/off
+  runs within matched sessions, using external tap/sound recordings,
+  signed early/late pairing and absolute-error p95. Log estimates are
+  separate, never substituted for the direct comparison. Guitar/sitar
+  need independently synchronized reference for acoustic timing; if
+  not verified, report NOT MEASURED. Theremin uses continuous controls.
+  TECH_SPEC §12.2 and §14.4 own the numbers and method.
+- Loop studio: record a loop, it repeats, layer the next part on top.
+  Tempo, key, scale (major, minor, bhairav, yaman, kafi), quantize,
+  metronome, up to 8 tracks, mute, volume, rename, undo.
+- Voice: hum a tune -> notes on any instrument (Basic Pitch);
+  beatbox -> drum track; sing a vocal take -> pitch-corrected to the
+  song's key (TD-PSOLA); optional lyric cleanup (Groq Whisper + LLM).
+- Export: WAV (offline render) and WebM video with the hand overlay.
+- Projects are local in IndexedDB; selected vocal take/transcript leave
+  only via intentional optional lyrics action (configured availability
+  check sends no media/text). Exact copy and limitations: PRIVACY.md.
+- Start playing requests available devices independently; keyboard-only
+  explicitly requests neither. Audio export works without camera.
+- Left-handed mirror (project setting, off by default) swaps the hand
+  roles for guitar, sitar and theremin.
+
+Type: Prince's FINAL-YEAR PROJECT. Working product, 1 month.
+Browsers: Chrome and Brave on desktop. (Brave blocks the Web Speech
+API; Airchestra does not use it - audio is recorded in the page.)
+
+======================================================================
+2. HOW IT IS BEING BUILT
+======================================================================
+
+Prince and Vraj each work 60 minutes/day for 30 days (60 total human-hours including verification). Each has named lanes with one active writer per branch; GPT-6.2 Sol and Claude Opus 5.5 in Kiro, plus Prince's ChatGPT Plus for support. Prince owns contracts and each merge after independent counterpart review. Before a dependent slice, verify its predecessor. See docs/execution/TEAM.md, SPRINT_30D.md and AGENT_PLAYBOOK.md.
+
+  L0 Foundation        Prince           repo config, src/contracts/, main.ts, stubs
+  L1 Vision+prediction Prince           src/vision/
+  L2 Sound             Vraj             src/sound/, public/samples/**
+  L3 Studio + export   Prince           src/studio/
+  L4 Voice             Prince           src/voice/
+  L5 Lyrics server     Prince           server/ (optional, cut first)
+  L6 UI                Vraj             src/ui/, src/styles/
+  L7 Bench + report    Vraj, Prince backup   bench/, docs/report/
+
+Hard rules for every agent are in AGENTS.md. The big ones:
+- Only edit your own lane's folders. Never edit src/contracts/ or
+  docs/INSTRUMENTS.md; file a contract-change request (or tell Prince
+  before Git exists), link it in the PR description, and await approval.
+- Talk to other lanes only through bus events and src/contracts/.
+- The AudioContext clock is the ONLY clock. No setTimeout for music.
+  Tone.js runs on the app's context (Tone.setContext). Never subtract
+  outputLatency from a scheduled time.
+- Use constants from constants.ts; PREDICT_HORIZON_MS and FRAME_LAG_MS
+  are placeholders until the day-4 latency spike measures them.
+- Before a PR: npm run build and npm test, each run ONCE.
+- No secrets in the repo; must run with no API keys.
+- Samples: CC0/CC-BY only, logged in public/samples/LICENSES.md.
+
+Schedule (PLAN.md section 5): days 1-2 L0; day 4 latency spike and
+fixtures; day 5 report skeleton; day 10 tabla/drums/keys end to end;
+day 16 guitar/sitar/theremin; days 17-22 integration; 23-26 bench
+runs; 27-30 polish, demo video, report, slides.
+
+Cut order if a lane slips (first cut first): 1 lyric cleanup,
+2 pitch correction drops to plain snap-to-note, 3 beatbox, 4 video
+export. Hit prediction is NEVER cut. Instruments are NOT on the cut
+list. Prince's rule: keep all six instruments, do not propose cutting
+features to save time. Initial day-10 scaffold flags are for testing,
+not proof of readiness; delayed required instruments remain blockers.
+Main preview deploy requires integrated smoke; final release needs all
+six verified, and only Prince approves PLAN cut-order choices.
+
+======================================================================
+3. SOURCE-OF-TRUTH RULES BETWEEN DOCUMENTS
+======================================================================
+
+- PLAN.md owns scope, cut order, schedule and risks. Others link to it.
+- TECH_SPEC.md section 12 owns EVERY number with a unit. Other docs cite
+  the NAME (e.g. ONSET_ERR, BUDGET_TRACK_MS), never restate a value.
+- CONTRACTS.md and INSTRUMENTS.md are frozen contracts (types, bus,
+  clock, api.ts, geometry, note numbers, sample names).
+- TASKS.md "done when" lines are the ONLY PR gate. PRD acceptance
+  criteria are user-visible outcomes and each one names the done-when
+  line it traces to.
+- A writer who finds a contract problem records a "Contract change
+  request" in the doc and/or actual issue/PR; Prince approves and alone
+  edits the frozen contract, recording the decision in DECISIONS.md.
+- GitHub Issues (once initialized) own individual work/bug state;
+  docs/STATUS.md is Prince's cross-lane navigation snapshot, not a new
+  backlog. TASKS.md remains the sole source of task definitions/gates.
+- Agents submit HANDOFF reports in their issue/PR, not conflicting
+  edits to shared docs. Prince owns STATUS, HANDOFF and CHANGELOG;
+  L7/Prince maintain the actual contribution log from PR evidence.
+
+======================================================================
+4. WHAT IS IN THIS ZIP (PRIORITY 2 PACKAGE)
+======================================================================
+
+README.md                    project entry point and lane index
+AGENTS.md                    rules every agent follows
+docs/lanes/L0.md–L7.md       individual agent briefs (TASKS owns the gates)
+docs/design/DESIGN.md        candidate UI/UX specification
+docs/design/tokens.css       dark/light semantic styling tokens
+docs/design/mockup-studio.html    silent interactive visual reference, not application code
+docs/quality/TRACEABILITY.md    existing PRD outcomes to planned test evidence
+docs/quality/TEST_PLAN.md       strategy, status and reproducible verification
+docs/quality/TEST_MATRIX.md     69 planned case groups; not new PR gates
+docs/quality/SECURITY.md        bounded threat model and candidate controls
+docs/quality/RELEASE.md         candidate release and rollback procedure
+docs/quality/ACCEPTANCE.md      blank final acceptance/sign-off record
+docs/execution/TEAM.md          Prince/Vraj lanes, models and verification
+docs/execution/SPRINT_30D.md    30 daily targets and checkpoint dependencies
+docs/execution/AGENT_PLAYBOOK.md ready-to-use session and review prompts
+docs/review/team-execution-review.md static execution plan audit
+AIRCHESTRA_CONTEXT.txt       this file
+docs/PLAN.md                 what it is, architecture, stack, schedule, cut order, risks
+docs/CONTRACTS.md            frozen types, bus events, clock, api.ts, main.ts wiring order
+docs/INSTRUMENTS.md          geometry, notes, scales, samples, beatbox map, left-handed mirror
+docs/TASKS.md                each lane's tasks and "done when" lines
+docs/TECH_SPEC.md            how each lane builds it; pinned versions; section 12 numbers; section 18 UNVERIFIED
+docs/FIXTURES.md             test recordings and labels
+docs/SAMPLES.md              where the CC0/CC-BY samples come from
+docs/DECISIONS.md            review findings 1-46 tracked; CR1-CR7; P1-P6; operations addendum
+docs/PRD.md                  problem, personas, features, screens, user stories, edge cases, metrics, demo script, viva Q&A
+docs/PRIVACY.md              local processing and intentional lyrics transfer; storage; exact start-screen text
+docs/report/related-work.md  citations with links, verified vs UNVERIFIED, latency-perception ceiling
+docs/review/plan-review.md   the original 46-finding review of the plan
+docs/STATUS.md               current snapshot, issue workflow and GitHub setup
+docs/HANDOFF.md              session transfer and lane handoff format
+docs/TROUBLESHOOTING.md      diagnosis, safe fallbacks and incident routing
+docs/report/devlog.md        author/contribution and verification log (L7/Prince)
+CHANGELOG.md                 accepted significant changes, unreleased initially
+.github/ISSUE_TEMPLATE/     structured bug and feature request forms
+.github/PULL_REQUEST_TEMPLATE.md   scoped PR and verification evidence
+.github/CODEOWNERS           provisional review routing (verify during L0)
+docs/review/priority1-review.md    historical Priority 1 review
+docs/review/priority0-round1-review.md   specification consistency review
+docs/review/priority0-round2-review.md   onboarding/design review
+docs/review/priority2-review.md   quality plan review; app tests NOT RUN
+
+Read order for a lane agent: README.md, AGENTS.md, this context, STATUS.md,
+HANDOFF.md, PLAN.md, CONTRACTS.md, INSTRUMENTS.md, its own section
+of TASKS.md and docs/lanes/L0.md–L7.md for its assigned lane,
+TEAM.md / SPRINT_30D.md / AGENT_PLAYBOOK.md, then
+the TECH_SPEC section for its lane, relevant case IDs in docs/quality/
+TEST_MATRIX.md and actual issue/PR; TRACEABILITY maps PRD to cases. Work only in the lane's approved paths.
+
+======================================================================
+5. WHAT HAPPENED IN THIS CHAT (2026-12-24)
+======================================================================
+
+Step 1. Prince asked for docs/PRD.md, docs/PRIVACY.md and
+docs/report/related-work.md, documents only, no code, no installs,
+no commits.
+- PRD written with user stories whose every criterion names its
+  TASKS.md done-when line. Six outcomes had no gate, so they went in
+  as change requests CCR-P1 to CCR-P6.
+- PRIVACY written: camera frames stay local; optional lyrics button sends
+  one selected vocal take and its transcript; configured health check
+  sends no media/text (Round 1 clarification);
+  the WebM export contains camera video of the user and their room.
+- Related work found by web search; bibliographic records checked
+  through the Crossref API because PDFs could not be opened here.
+- While writing, another chat accepted TECH_SPEC's change requests
+  into the contracts as DECISIONS CR1-CR7 (HitLog predictedStart,
+  showStart start screen + split camera/mic requests, two-way re-arm,
+  testable ghost-cancel check, exact installs, keys note:off, sample
+  voices instead of Tone Sampler). The PRD was updated to match.
+
+Step 2. Prince accepted all six PRD change requests. Applied to
+TASKS.md, INSTRUMENTS.md, CONTRACTS.md and DECISIONS.md:
+- P1 Video export gate (L3): exportVideo(1) plays in Chrome with the
+  camera+overlay picture and mixed audio, length = one loop within one
+  frame at TARGET_FPS.
+- P2 Lyrics gate (L5 + L6): demo mode returns bundled suggestions
+  labelled demo; with a key, /api/lyrics returns suggestions for a
+  pasted line; panel absent with no VITE_LYRICS_API_URL.
+- P3 Refused devices (L6): camera refused -> keyboard mode works end
+  to end; mic refused -> voice panels disabled with a reason,
+  everything else works.
+- P4 Theremin volume inside the day-16 gate (VOLUME_TOL).
+- P5 Left-handed mirror: Project.mirrorHands, TransportState.mirrorHands,
+  Studio.setMirrorHands, DEFAULT_MIRROR_HANDS = false in CONTRACTS;
+  mirrorInstrument(def) rule in INSTRUMENTS section 1 (swap lineHand,
+  mirror x only, identity for tabla/drums/keys); tests in TASKS L1.10
+  (replay each two-handed fixture mirrored, expect identical output).
+- P6 Track mute, volume, rename gate (L3 + L6).
+Checks after the edits: every constant name used resolves to the pack,
+and every cross-document link anchor resolves.
+
+======================================================================
+6. NOT DONE YET (what the next agent should know)
+======================================================================
+
+Remaining documents/status (original DECISIONS "Handed to later docs"):
+- docs/design/DESIGN.md, docs/design/tokens.css,
+  docs/design/mockup-studio.html  - PROVIDED in Round 2, candidate.
+  Mockup is silent and simulated, not application source. Prince
+  reviews design/tokens and R2-01 before affected implementation.
+- docs/report/devlog.md - created in the Priority 1 upgrade. L7/Prince
+  must populate one entry per actual merged PR; evidence and the
+  final report method chapter are not yet complete (findings 37, 46).
+- docs/report/latency-method.md - L7's job.
+- docs/TROUBLESHOOTING.md - created in the Priority 1 upgrade; diagnosis
+  remains specified, not verified on a running app.
+- README.md and all eight lane briefs with launch prompts (finding 30)
+  provided in Round 2. The Priority 2 planning documents are now supplied.
+  All application case groups NOT RUN. R3-01–R3-03 review pending.
+- No app code or Git repository was supplied with this archive. The
+  operations files, Round 1 repairs, Round 2 onboarding/design and
+  Priority 2 assurance plans are prepared;
+  Prince must review the proposed decisions, and actual GitHub activation
+  and application checks remain pending. See STATUS.md and HANDOFF.md.
+
+UNVERIFIED citations in related-work.md (open these before the report
+quotes them): the NIME/ICMC papers by Maki-Patola (x2, incl. the
+20-30 ms just-noticeable-difference figure), Havel, Collicutt, Kapur
+ETabla, Dahl 2014; Godoy 2006; Wanderley & Depalle 2004; Marchand
+2005; the Smith 2026 preprint (weakest); Moulines & Charpentier 1990.
+Verified via Crossref: One-Euro filter (Casiez et al., CHI 2012),
+Basic Pitch (Bittner et al., ICASSP 2022), Dahl CMJ 2015 and CMMR
+2016, Jack et al. 2016 and 2018, Salvato et al. 2022, Tavares &
+Bertoloto 2023, Wessel & Wright 2002.
+
+UNVERIFIED technical items: TECH_SPEC.md section 18 tracks unresolved technical assumptions
+(captureTime in Chrome/Brave, laptop latency, Tone.Offline at runtime,
+tfjs 3 under Vite 8, Brave audio farbling, etc.). The day-4 latency
+spike is intended to examine the biggest ones.
+
+======================================================================
+7. PRINCE'S PREFERENCES THAT APPLY TO THIS PROJECT
+======================================================================
+
+- Design must be studio-quality, not template-tier or "AI slop".
+  Agents doing UI should read and follow the design skills at
+  C:\Users\Prince\.kiro\skills\ (impeccable, premium-frontend-rules,
+  frontend-design, redesign-existing-projects) if they have access.
+- Readable type, font weight capped at 600, dark and light themes as
+  CSS variables, no hard-coded colours.
+- If a reference image is given for a UI, clone exactly what is in it.
+- Do not narrow scope to ship faster; design for the full feature set.
+- Testing: build first, one bounded verification pass, no test loops.
+- Mark anything unverified as UNVERIFIED. Never invent a paper, a
+  number or a measured value.
+- Prince wants to write some real code himself (scaffolding, stubs,
+  small pure-logic modules), not only review.
+- Features must work in Brave, his browser.
+
+Background: the "air-strings music studio" idea first came up for the
+Wispr Flow x Scaler voice hackathon in Nov 2026 and was dropped there
+because it was hands-first, not voice-first, and too big for 3 days.
+It came back as this final-year project with a full month.

@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Airchestra — Studio design preview</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:var(--color-bg);color:var(--color-text);font:var(--weight-regular) var(--text-base)/var(--leading-body) var(--font-ui);min-width:0}
+button,input,select{font:inherit;color:inherit}
+button,select,input:not([type="range"]){border:1px solid var(--color-border-strong);border-radius:var(--radius-sm);background:var(--color-surface-raised);min-height:var(--control-height);padding:5px 10px}
+button{cursor:pointer;transition:background var(--motion-fast),border var(--motion-fast);white-space:normal}
+button:hover:not(:disabled){background:var(--color-surface-hover);border-color:var(--color-border-strong)}
+button:disabled{cursor:not-allowed;color:var(--color-muted);border-style:dashed;background:var(--color-surface)}
+:where(button,input,select,summary,a):focus-visible{outline:var(--focus-width) solid var(--color-focus);outline-offset:var(--focus-offset)}
+button[aria-pressed="true"],button[aria-selected="true"]{background:var(--color-accent-tint);border-color:var(--color-accent);color:var(--color-text)}
+button.primary{background:var(--color-accent);color:var(--color-accent-ink);border-color:var(--color-accent);font-weight:var(--weight-semibold)}
+button.primary:hover:not(:disabled){background:var(--color-accent);filter:brightness(.94)}
+button.record[aria-pressed="true"]{color:var(--color-danger);background:var(--color-danger-tint);border-color:var(--color-danger)}
+button.subtle{background:transparent}
+input[type="range"]{accent-color:var(--color-accent);min-width:0}
+input[type="number"]{width:70px}
+h1,h2,h3,p{margin:0}
+h1,h2,h3,strong{font-weight:var(--weight-semibold)}
+h2{font-size:var(--text-md)}
+h3{font-size:var(--text-sm)}
+small,.small{font-size:var(--text-xs);color:var(--color-muted)}
+.mono{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+[hidden]{display:none!important}
+.topbar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 24px;border-bottom:1px solid var(--color-border);background:var(--color-surface);flex-wrap:wrap}
+.brand{display:flex;gap:11px;align-items:center;min-width:0}
+.mark{display:grid;place-items:center;width:38px;height:38px;background:var(--color-accent-tint);color:var(--color-accent);border-radius:var(--radius-md);font-size:22px;font-weight:600}
+.brand h1{font-size:var(--text-lg);line-height:1.15;letter-spacing:-.04em}
+.titlegroup{min-width:0}
+.brand small{display:block}
+.top-actions,.actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.preview-bar{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 24px;background:var(--color-bg);border-bottom:1px solid var(--color-border);flex-wrap:wrap}
+.preview-bar .small{color:var(--color-muted)}
+.preview-bar select{font-size:var(--text-sm)}
+.preview-bar label{display:flex;align-items:center;gap:9px;font-size:var(--text-xs)}
+.workspace{padding:16px 24px 22px;max-width:1800px;margin:auto}
+.transport{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:12px;border:1px solid var(--color-border);border-radius:var(--radius-md);background:var(--color-surface);margin-bottom:14px}
+.transport-group{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.transport .big{min-width:76px}
+.transport label{display:grid;gap:3px;color:var(--color-muted);font-size:var(--text-xs)}
+.transport label :is(input,select){color:var(--color-text)}
+.transport button{align-self:flex-end}
+.project-label{display:flex;flex-direction:column;min-width:142px;padding-right:14px;border-right:1px solid var(--color-border)}
+.project-label strong{font-size:var(--text-md)}
+.project-label small{max-width:235px}
+.layout{display:grid;grid-template-columns:minmax(195px,var(--sidebar-width)) minmax(330px,1fr) minmax(245px,var(--inspector-width));gap:14px;align-items:start}
+.panel{border:1px solid var(--color-border);background:var(--color-surface);border-radius:var(--radius-lg);min-width:0;overflow:hidden}
+.panel-head{padding:15px 16px;border-bottom:1px solid var(--color-border);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.panel-body{padding:14px 16px}
+.instrument-list{display:grid;gap:8px;padding:12px}
+.instrument{display:grid;grid-template-columns:37px 1fr;align-items:center;text-align:left;gap:10px;min-height:60px;padding:9px;border:1px solid transparent;border-radius:var(--radius-md);background:transparent}
+.instrument .glyph{width:36px;height:36px;border:1px solid var(--color-border);border-radius:var(--radius-md);display:grid;place-items:center;font:600 var(--text-md)/1 var(--font-mono);background:var(--color-surface-raised);color:var(--color-accent)}
+.instrument strong,.instrument small{display:block}
+.instrument[aria-pressed="true"] .glyph{background:var(--color-accent);color:var(--color-accent-ink)}
+.instrument[aria-pressed="true"] strong:after{content:" · Selected";font-weight:400;font-size:var(--text-xs)}
+.notice{border:1px solid var(--color-border);border-left:3px solid var(--color-warning);border-radius:var(--radius-sm);padding:10px 12px;background:var(--color-warning-tint);color:var(--color-text);font-size:var(--text-sm);overflow-wrap:anywhere}
+.rail-note{margin:0 12px 12px}
+.stage-panel .panel-head{border-bottom:0}
+.stage-wrap{padding:0 14px 14px;display:grid;justify-items:center}
+.stage{aspect-ratio:var(--stage-ratio);position:relative;isolation:isolate;overflow:hidden;width:100%;max-width:580px;background:var(--color-stage);color:var(--color-stage-text);border:1px solid var(--color-stage-grid);border-radius:var(--radius-md)}
+.stage:before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(var(--color-stage-grid) 1px,transparent 1px),linear-gradient(90deg,var(--color-stage-grid) 1px,transparent 1px);background-size:12.5% 12.5%;opacity:.58}
+.stage-header{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;font-size:var(--text-xs);color:var(--color-muted);padding:0 0 7px}
+.stage-title{font-size:var(--text-md);font-weight:600;letter-spacing:-.02em;color:var(--color-text)}
+.stage-guide{font-size:var(--text-sm);color:var(--color-muted)}
+.stage-bottom{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;width:100%;padding-top:7px;font-size:var(--text-xs);color:var(--color-muted)}
+.scene{position:absolute;inset:0}
+.surface{position:absolute;top:var(--y);left:var(--x);width:var(--w);height:var(--h,12%);min-height:28px;border-radius:var(--radius-sm);transform:translateY(-100%);border:1px solid var(--color-stage-line);border-bottom:3px solid var(--color-stage-line);color:var(--color-stage-text);background:var(--color-stage-pad);padding:1px;display:flex;align-items:center;justify-content:center;flex-direction:column;font-size:clamp(8px,1vw,13px);overflow:hidden;white-space:nowrap;cursor:pointer}
+.surface.rect{transform:none;height:var(--h);min-height:0;justify-content:center;border-bottom:1px solid var(--color-stage-line)}
+.surface.string{height:6%;min-height:18px;transform:translateY(-100%);border-bottom:2px solid var(--color-stage-line)}
+.surface:hover:not(:disabled),.surface.active{color:var(--color-stage-ink);background:var(--color-stage-active);border-color:var(--color-stage-active)}
+.surface:disabled{color:var(--color-stage-muted);background:var(--color-stage-grid);cursor:not-allowed}
+.surface small{color:inherit;font-size:10px}
+.ellipse{position:absolute;border:1px solid var(--color-stage-line);border-radius:50%;height:16%;background:var(--color-stage-pad);opacity:.45;pointer-events:none;transform:translateY(-50%);top:var(--y);left:var(--x);width:var(--w)}
+.stage-foot{display:flex;justify-content:space-between;gap:8px;align-items:center;width:100%;padding-top:12px;flex-wrap:wrap}
+.stage-foot p{font-size:var(--text-xs);color:var(--color-muted)}
+.kbd-row{display:flex;flex-wrap:wrap;gap:6px}
+.kbd-row button{font-size:var(--text-xs);min-height:31px;padding:3px 7px}
+.inspector-tabs{display:flex;border-bottom:1px solid var(--color-border);padding:0 8px;gap:4px;flex-wrap:wrap}
+.inspector-tabs button{border:0;border-radius:0;background:transparent;min-height:40px;padding:8px;color:var(--color-muted);font-size:var(--text-sm)}
+.inspector-tabs button[aria-pressed="true"]{background:transparent;border-bottom:2px solid var(--color-accent);color:var(--color-text)}
+.inspector-content{min-height:320px;padding:16px;display:grid;align-content:start;gap:14px}
+.inspector-content p{font-size:var(--text-sm);color:var(--color-muted)}
+.tool-row{display:grid;gap:5px}
+.tool-row label{color:var(--color-muted);font-size:var(--text-xs)}
+.tool-row select,.tool-row input{width:100%}
+.capture-choice{display:flex;gap:6px;flex-wrap:wrap}
+.capture-choice button{flex:1;font-size:var(--text-sm)}
+.capture-state{background:var(--color-surface-raised);border:1px solid var(--color-border);border-radius:var(--radius-md);padding:12px;display:grid;gap:8px}
+.capture-state strong{font-size:var(--text-sm)}
+.capture-state .meter{height:6px;border-radius:var(--radius-pill);background:var(--color-border);overflow:hidden}
+.capture-state .meter:before{content:"";display:block;width:0%;height:100%;background:var(--color-accent)}
+.capture-state .meter.sim-active:before{width:60%}
+.status-text{font-size:var(--text-xs);color:var(--color-muted);overflow-wrap:anywhere}
+.timeline{margin-top:14px}
+.timeline .panel-head{padding:12px 16px}
+.timeline-scroll{overflow-x:auto}
+.timeline-inner{min-width:760px}
+.ruler{display:grid;grid-template-columns:var(--track-label-width) 1fr;min-height:38px;border-bottom:1px solid var(--color-border)}
+.ruler>div:first-child{border-right:1px solid var(--color-border);padding:9px 12px;color:var(--color-muted);font-size:var(--text-xs)}
+.ruler-bars{display:grid;grid-template-columns:repeat(var(--bars,4),1fr);align-items:center}
+.ruler-bars span{font-size:var(--text-xs);color:var(--color-muted);font-family:var(--font-mono);border-left:1px solid var(--color-border);padding:0 8px}
+.track{display:grid;grid-template-columns:var(--track-label-width) 1fr;min-height:75px;border-bottom:1px solid var(--color-border);--track-color:var(--color-track-1)}
+.track:last-child{border-bottom:0}
+.track.muted .lane{opacity:.5}
+.track.armed{border-left:3px solid var(--color-danger)}
+.track-controls{padding:8px 10px;display:grid;gap:5px;border-right:1px solid var(--color-border)}
+.track-upper,.track-lower{display:flex;align-items:center;gap:5px;min-width:0}
+.track-upper input{flex:1;width:0;min-width:50px;background:transparent;min-height:27px;padding:2px 3px;font-size:var(--text-sm);font-weight:600}
+.track-upper .swatch{width:9px;height:9px;flex:0 0 9px;border-radius:2px;background:var(--track-color)}
+.track-upper small{font-size:10px}
+.track-lower button{min-height:29px;font-size:var(--text-xs);padding:2px 5px}
+.track-lower input{width:52px;flex:1}
+.lane{position:relative;display:flex;align-items:center;min-width:0;background-image:linear-gradient(90deg,var(--color-border) 1px,transparent 1px);background-size:calc(100% / var(--bars,4)) 100%;padding:10px}
+.block{height:17px;position:absolute;top:var(--top);left:var(--left);width:var(--width);border-radius:3px;background:var(--track-color);opacity:.8;box-shadow:inset 0 -2px var(--color-overlay)}
+.lane-empty{font-size:var(--text-xs);color:var(--color-muted)}
+.playhead{position:absolute;top:0;bottom:0;left:var(--position,0%);width:2px;background:var(--color-accent);pointer-events:none;z-index:3}
+.timeline-footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 16px;border-top:1px solid var(--color-border);font-size:var(--text-xs);color:var(--color-muted)}
+.timeline-footer label{display:flex;align-items:center;gap:6px}
+.footer{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:12px 0 0;color:var(--color-muted);font-size:var(--text-xs)}
+dialog{max-width:min(680px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;background:var(--color-surface);color:var(--color-text);border:1px solid var(--color-border);border-radius:var(--radius-lg);padding:24px;box-shadow:var(--shadow-panel);width:100%}
+dialog::backdrop{background:var(--color-overlay)}
+dialog h2{font-size:var(--text-xl);letter-spacing:-.03em;margin-bottom:8px}
+dialog h3{margin:12px 0 6px}
+dialog p,dialog ul{font-size:var(--text-sm);line-height:var(--leading-body)}
+dialog ul{padding-left:23px}
+dialog details{margin:14px 0}
+dialog summary{cursor:pointer;font-weight:600}
+dialog .actions{margin:16px 0}
+dialog .close-line{display:flex;justify-content:space-between;align-items:center;gap:10px}
+@media(max-width:1150px){
+ .layout{grid-template-columns:190px minmax(300px,1fr)}
+ .inspector-panel{grid-column:1/-1}
+ .inspector-content{min-height:0}
+ .workspace{padding:14px 16px}
+ .topbar,.preview-bar{padding-inline:16px}
+}
+@media(max-width:690px){
+ .layout{grid-template-columns:1fr}
+ .instrument-list{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .instrument{grid-template-columns:28px 1fr;padding:5px;gap:5px}
+ .instrument .glyph{width:28px;height:28px}
+ .instrument[aria-pressed="true"] strong:after{content:""}
+ .workspace{padding:10px}
+ .topbar,.preview-bar{padding-inline:10px}
+ .transport{gap:10px}
+ .project-label{width:100%;border-right:0;border-bottom:1px solid var(--color-border);padding:0 0 8px}
+ .stage-title{font-size:var(--text-md)}
+ .stage-guide{font-size:var(--text-xs)}
+ .stage-header,.stage-bottom{font-size:10px}
+ .stage-wrap{padding-inline:8px}
+ .inspector-panel{grid-column:auto}
+}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="mark" aria-hidden="true">∿</span><div class="titlegroup"><h1>Airchestra</h1><small>Gesture-controlled music studio</small></div></div>
+  <div class="top-actions"><button id="startPreview" class="subtle">First run</button><button id="theme" aria-pressed="false">Light theme</button><button data-open-panel="projects">Projects</button><button data-open-panel="export" class="primary">Export</button></div>
+</header>
+<div class="preview-bar">
+  <span class="small"><strong>Design preview</strong> · Silent, simulated data. No camera, microphone, network, persistence or real exports.</span>
+  <div class="actions"><label for="scenario">Review state <select id="scenario"><option value="normal">Devices available (simulated)</option><option value="keyboard">Keyboard only</option><option value="camera">Camera refused</option><option value="mic">Microphone refused</option><option value="sample">Sample failure</option><option value="quota">Storage full</option><option value="memory">Memory only</option><option value="migration">Migration failure</option><option value="lyrics">Lyrics demo</option></select></label><label><input id="day16" type="checkbox"> Day-16 layout review</label></div>
+</div>
+<main class="workspace">
+  <section class="transport" aria-label="Transport">
+    <div class="project-label"><strong id="projectName">Untitled session</strong><small id="storageLabel">Simulated local project</small></div>
+    <div class="transport-group">
+      <button id="play" class="primary big" aria-pressed="false">▶ Play</button><button id="stop" aria-label="Stop">■ Stop</button><button id="record" class="record big" aria-pressed="false">● Record</button>
+    </div>
+    <div class="transport-group"><label>Tempo <input id="tempo" type="number" min="1" max="999" value="96"></label><label>Meter <select id="meter"><option>4/4</option><option>3/4</option><option>6/8</option></select></label><label>Key <select id="key"></select></label><label>Scale <select id="scale"><option value="major">Major</option><option value="minor">Minor</option><option value="bhairav">Bhairav</option><option value="yaman">Yaman</option><option value="kafi">Kafi</option></select></label><label>Bars <select id="bars"></select></label></div>
+    <div class="transport-group"><button id="metro" aria-pressed="false">Metronome</button><button id="mirror" aria-pressed="false">Mirror hands</button></div>
+  </section>
+  <p id="globalNotice" class="notice" role="status" hidden></p>
+  <div class="layout">
+    <nav class="panel" aria-label="Instruments">
+      <div class="panel-head"><h2>Instruments</h2><small id="instrumentCount">3 candidates</small></div>
+      <div id="picker" class="instrument-list"></div>
+      <div class="rail-note"><p id="sampleNotice" class="notice" hidden>Tabla sounds did not load. <button id="retry">Retry</button></p><p class="small" id="railCaption">Day-10 layout candidates. Preview availability is not implementation evidence.</p></div>
+    </nav>
+    <section class="panel stage-panel" aria-labelledby="stageHeading">
+      <div class="panel-head"><h2 id="stageHeading">Playing surface</h2><small id="modeLabel">Illustrative camera plane</small></div>
+      <div class="stage-wrap">
+        <div class="stage-header"><span class="stage-title" id="stageTitle">Tabla</span><span class="stage-guide" id="stageGuide">Tap the five bol surfaces.</span><span class="mono">4:3</span></div>
+        <div class="stage" id="stage" aria-label="Illustrative 4 by 3 gesture plane"><div class="scene" id="scene"></div></div>
+        <div class="stage-bottom"><span>Not a live camera image</span><span id="handGuide">Either hand</span></div>
+        <div class="stage-foot"><div class="kbd-row" id="fallbackKeys" aria-label="Silent fallback pad buttons"></div><p id="stageFeedback" aria-live="polite">Click a surface to preview feedback.</p></div>
+      </div>
+    </section>
+    <aside class="panel inspector-panel" aria-labelledby="inspectorHeading">
+      <div class="panel-head"><h2 id="inspectorHeading">Tools</h2><small id="micStatus">Mic simulated</small></div>
+      <div class="inspector-tabs" aria-label="Inspector panels"><button data-panel="voice" aria-pressed="true">Voice</button><button data-panel="lyrics" aria-pressed="false" hidden>Lyrics</button><button data-panel="projects" aria-pressed="false">Projects</button><button data-panel="export" aria-pressed="false">Export</button></div>
+      <div class="inspector-content" id="inspector"></div>
+    </aside>
+  </div>
+  <section class="panel timeline" aria-labelledby="timelineHeading">
+    <div class="panel-head"><div><h2 id="timelineHeading">Loop arrangement</h2><small>Illustrative note blocks; not a recorded composition</small></div><div class="actions"><span id="trackCount" class="small"></span><button id="addTrack">+ Add track</button></div></div>
+    <div class="timeline-scroll"><div class="timeline-inner" id="timelineInner"><div class="ruler"><div>Track / mixer</div><div id="rulerBars" class="ruler-bars"></div></div><div id="tracks"></div></div></div>
+    <div class="timeline-footer"><label for="quantizeTrack">Track <select id="quantizeTrack"></select></label><label for="quantize">Quantize <input id="quantize" type="range" min="0" max="100" value="0"><output id="quantizeValue">0%</output></label><button id="undo">Undo take (preview)</button><button id="removeTrack">Remove selected track</button><span id="timelineStatus" role="status">No audio is played.</span></div>
+  </section>
+  <footer class="footer"><span>Airchestra · Design reference, not application code</span><div class="actions"><button id="debugPreview" class="subtle">Preview debug panel</button><button id="credits" class="subtle">Credits</button></div></footer>
+</main>
+<dialog id="startDialog" aria-labelledby="startTitle">
+  <div class="close-line"><small>First-run copy · design preview</small><button data-close="startDialog" aria-label="Close first-run preview">Close</button></div>
+  <h2 id="startTitle">Airchestra</h2>
+  <h3>Play instruments in the air, with your hands and your voice.</h3>
+  <p>Airchestra uses your <strong>camera</strong> to see where your hands are, and your <strong>microphone</strong> to hear you hum, beatbox and sing.</p>
+  <ul>
+    <li>Camera images and hand positions are processed on this computer and are not uploaded.</li>
+    <li>Your microphone audio and projects stay in this browser by default.</li>
+    <li><strong>Lyrics help</strong> is optional. When you choose it, the selected vocal take and its transcript are sent to Airchestra's service and, in live mode, to Groq for transcription and suggestions. Its retention policy is not verified here. A configured availability check sends no audio or text. You can skip Lyrics help; everything else works without it.</li>
+    <li>A video export includes the camera picture in a local file you download.</li>
+  </ul>
+  <div class="actions"><button class="primary" id="startDevices">Start playing</button><button id="startKeyboard">Use the keyboard instead</button></div>
+  <details><summary>What is stored</summary><p>Airchestra stores your projects in this browser: the name, tempo, key, the notes you played, and any singing you recorded, including the uncorrected take. There is no account or cloud project backup. Only the selected take and transcript can be sent by the optional Lyrics help action described above. Deleting a project removes its local saved record; clearing this site's data in your browser removes all of them. Exported files are saved only where your browser puts downloads.</p></details>
+  <p>Start playing may request your camera and microphone separately. Allow or refuse either. Use the keyboard instead starts without requesting either device. Without a camera you can play instruments and export audio; without a microphone voice features are off.</p>
+  <p class="small">Works in Chrome and Brave on a computer. Sound starts on your click, because browsers do not allow sound before one.</p>
+  <p class="notice">This reference simulates the startup choices; neither button requests access or starts audio.</p>
+</dialog>
+<dialog id="infoDialog" aria-labelledby="infoTitle"><div class="close-line"><h2 id="infoTitle"></h2><button data-close="infoDialog">Close</button></div><div id="infoContent"></div></dialog>
+<script>
+'use strict';
+// Visual review only. No Web Audio, media access, network, real notes, storage or downloads.
+// Illustrative geometry mirrors INSTRUMENTS.md; production derives from src/contracts/instruments.ts.
+const $=id=>document.getElementById(id);
+const names={tabla:'Tabla',drumkit:'Drumkit',keys:'Keys',guitar:'Guitar',sitar:'Sitar',theremin:'Theremin'};
+const families={tabla:'Strike · bols',drumkit:'Strike · pads',keys:'Strike · scale',guitar:'Strum · chords',sitar:'Pluck · meend',theremin:'Continuous pitch'};
+const glyph={tabla:'◉◉',drumkit:'▥',keys:'▤',guitar:'≋',sitar:'╫',theremin:'∿'};
+const guides={tabla:'Tap the five bol surfaces.',drumkit:'Tap down across a pad line.',keys:'Scale-degree surfaces across one line.',guitar:'Choose a chord, then cross the strings.',sitar:'Choose fret position, then cross the pluck line.',theremin:'Move within pitch and volume regions.'};
+const keyNames=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const intervals={major:[0,2,4,5,7,9,11],minor:[0,2,3,5,7,8,10],bhairav:[0,1,4,5,7,8,11],yaman:[0,2,4,6,7,9,11],kafi:[0,2,3,5,7,9,10]};
+const keyboardLabels=['A','S','D','F','G','H','J','K','L',';','Q','W','E','R','T','Y'];
+let activeSurfaces=[];let guitarChord=0;
+let instrument='tabla', panel='voice', capture='hum', playing=false, recording=false, errored=false, phase='idle', nextId=4, selectedTrack=1;
+let tracks=[{id:1,name:'Tabla',inst:'tabla',muted:false,armed:true,vol:78,color:1,example:true,q:0},{id:2,name:'Drum layer',inst:'drumkit',muted:false,armed:false,vol:63,color:2,example:true,q:0},{id:3,name:'Keys',inst:'keys',muted:false,armed:false,vol:70,color:3,example:true,q:0}];
+const enabled=()=>Object.keys(names).slice(0,$('day16').checked?6:3);
+const state=()=>$('scenario').value;
+const noCamera=()=>['keyboard','camera'].includes(state());
+const noMic=()=>['keyboard','mic'].includes(state());
+const lyrics=()=>state()==='lyrics'&&!noMic();
+const selected=()=>tracks.find(t=>t.id===selectedTrack);
+function button(text,fn,cls='',attrs={}){const b=document.createElement('button');b.textContent=text;b.className=cls;for(const [k,v] of Object.entries(attrs))b.setAttribute(k,v);b.addEventListener('click',fn);return b}
+function node(tag,txt,cls=''){const n=document.createElement(tag);n.textContent=txt;if(cls)n.className=cls;return n}
+function press(b,on){b.setAttribute('aria-pressed',String(on))}
+function noteName(m){return keyNames[((m%12)+12)%12]+(Math.floor(m/12)-1)}
+function degreeMidi(d){return 60+keyNames.indexOf($('key').value)+12*Math.floor(d/7)+intervals[$('scale').value][((d%7)+7)%7]}
+function showPanel(p){panel=p==='lyrics'&&!lyrics()?'voice':p;phase='idle';renderInspector()}
+function showFeedback(t){$('stageFeedback').textContent=t+' · visual only'}
+function setScenario(s){$('scenario').value=s;errored=s==='sample';if(noMic())phase='idle';if(panel==='lyrics'&&!lyrics())panel='voice';renderAll()}
+function drawPicker(){
+ const list=$('picker');list.replaceChildren();$('instrumentCount').textContent=enabled().length+' candidates';
+ $('railCaption').textContent=$('day16').checked?'All six layouts for design review only. No readiness claim.':'Day-10 layout candidates. Preview availability is not implementation evidence.';
+ for(const i of enabled()){
+  const b=button('',()=>{instrument=i;renderAll()},'instrument',{'aria-pressed':String(i===instrument)});
+  const g=node('span',glyph[i],'glyph');g.setAttribute('aria-hidden','true');
+  const label=node('span','');label.append(node('strong',names[i]),node('small',i==='tabla'&&errored?'Load error · Retry':families[i]));b.append(g,label);list.append(b)
+ }
+ $('sampleNotice').hidden=!errored;
+}
+function geometry(){
+ const line=(label,x0,x1,y,h=.12,kind='')=>({label,x:x0,w:x1-x0,y,h,kind});
+ let a=[];
+ if(instrument==='tabla')a=[line('ge',.06,.28,.74),line('ke',.28,.48,.74),line('ta',.52,.65,.70),line('tin',.65,.79,.70),line('na',.79,.94,.70)];
+ if(instrument==='drumkit')a=[['crash',.04,.155,.42],['open hat',.155,.27,.55],['hi-hat',.27,.385,.62],['snare',.385,.5,.72],['kick',.5,.615,.82],['tom 1',.615,.73,.58],['tom 2',.73,.845,.64],['floor tom',.845,.96,.74]].map(p=>line(...p,.105));
+ if(instrument==='keys')a=Array.from({length:15},(_,k)=>line(noteName(degreeMidi(k)),.04+k*.92/15,.04+(k+1)*.92/15,.70,.15));
+ if(instrument==='guitar'){
+  let d=guitarChord;let midi=40;const pcs=[0,2,4].map(n=>degreeMidi(d+n)%12);
+  const strings=Array.from({length:6},(_,i)=>{while(midi%12!==pcs[i%3])midi++;return line(noteName(midi++),.5,.94,.4+i*.06,.06,'string')});
+  a=[...strings,...[0,3,4,5].map((d,i)=>line('Chord '+(d+1),.06,.36,.20+i*.15,.15,'rect'))]
+ }
+ if(instrument==='sitar')a=[...Array.from({length:15},(_,i)=>line(noteName(degreeMidi(i-7)),.06+i*.5/15,.06+(i+1)*.5/15,.30,.20,'rect')),line('Pluck',.62,.94,.60,.10,'string')];
+ if(instrument==='theremin')a=[line('Volume',.04,.50,.10,.80,'rect'),line('Pitch',.50,.96,.10,.80,'rect')];
+ if($('mirror').getAttribute('aria-pressed')==='true'&&['guitar','sitar','theremin'].includes(instrument))a=a.map(p=>({...p,x:1-p.x-p.w}));
+ return a
+}
+function stageClick(b,label){if(b.disabled)return;if(instrument==='guitar'&&label.startsWith('Chord ')){guitarChord=Number(label.split(' ')[1])-1;drawStage();showFeedback(label+' selected');return}document.querySelectorAll('.surface.active').forEach(el=>el.classList.remove('active'));b.classList.add('active');showFeedback(label)}
+function cssGeometry(b,p){for(const [k,v] of Object.entries({x:p.x,w:p.w,y:p.y,h:p.h}))b.style.setProperty('--'+k,(v*100)+'%')}
+function drawStage(){
+ const scene=$('scene');scene.replaceChildren();$('fallbackKeys').replaceChildren();$('stageTitle').textContent=names[instrument];$('stageGuide').textContent=guides[instrument];
+ const mirror=$('mirror').getAttribute('aria-pressed')==='true';
+ $('handGuide').textContent=['tabla','drumkit','keys'].includes(instrument)?'Either hand':mirror?'Mirrored hand roles':'Default hand roles';
+ $('modeLabel').textContent=noCamera()?'Keyboard/mouse fallback':'Illustrative camera plane';
+ if(instrument==='tabla'){for(const p of [{x:.06,w:.42,y:.74,h:.16},{x:.52,w:.42,y:.70,h:.16}]){const el=node('div','','ellipse');cssGeometry(el,p);scene.append(el)}}
+ const surfaces=[];activeSurfaces=surfaces;
+ geometry().forEach((p,i)=>{
+   const b=button('',()=>stageClick(b,p.label),'surface '+p.kind,{'aria-label':p.label+' visual surface'});
+   cssGeometry(b,p);b.append(node('span',p.label));b.disabled=errored&&instrument==='tabla';scene.append(b);surfaces.push({b,label:p.label});
+ });
+ surfaces.forEach(({b,label},i)=>{const hint=button(label+' · '+keyboardLabels[i%keyboardLabels.length],()=>stageClick(b,label),'',{'aria-label':'Preview '+label});hint.disabled=b.disabled;$('fallbackKeys').append(hint)});
+ if(instrument==='tabla'){const dha=button('dha · H',()=>showFeedback('dha'),'');dha.disabled=errored;$('fallbackKeys').append(dha)}
+ if(errored&&instrument==='tabla')showFeedback('Tabla unavailable; retry from instruments');
+ else $('stageFeedback').textContent='Click a surface to preview feedback.';
+}
+function transport(){
+ $('play').textContent=playing?'❚❚ Playing':'▶ Play';press($('play'),playing);press($('record'),recording);$('record').textContent=recording?'● Recording':'● Record';
+}
+function makeTrack(inst,name,example=false){
+ const id=nextId++;
+ const t={id,name:name||names[inst],inst,muted:false,armed:false,vol:70,color:(id-1)%4+1,example,q:0};tracks.push(t);selectedTrack=t.id;renderTracks();renderInspector();return t;
+}
+function renderTracks(){
+ const list=$('tracks');list.replaceChildren();const bars=Number($('bars').value)||4;$('timelineInner').style.setProperty('--bars',bars);$('rulerBars').replaceChildren(...Array.from({length:bars},(_,i)=>node('span',String(i+1).padStart(2,'0'))));
+ $('trackCount').textContent=tracks.length+' / 8 tracks';$('addTrack').disabled=tracks.length>=8;
+ const selector=$('quantizeTrack');selector.replaceChildren(...tracks.map(t=>{let o=node('option',t.name);o.value=t.id;return o}));
+ if(!selected()&&tracks.length)selectedTrack=tracks[0].id;selector.value=selectedTrack;
+ $('quantize').disabled=!selected();$('undo').disabled=!selected();$('removeTrack').disabled=!selected();$('quantize').value=selected()?.q??0;$('quantizeValue').textContent=$('quantize').value+'%';
+ for(const t of tracks){
+   const row=node('div','','track'+(t.muted?' muted':'')+(t.armed?' armed':''));row.dataset.trackId=t.id;row.style.setProperty('--track-color','var(--color-track-'+t.color+')');
+   const c=node('div','','track-controls'),u=node('div','','track-upper'),l=node('div','','track-lower');
+   const name=document.createElement('input'); name.setAttribute('aria-label','Rename track '+t.id);name.value=t.name;name.addEventListener('change',()=>{t.name=name.value.trim()||names[t.inst]||'Vocal';renderTracks();renderInspector()});
+   u.append(node('span','','swatch'),name,node('small',names[t.inst]||'Vocal'));
+   const arm=button(t.armed?'Armed':'Arm',()=>{const on=!t.armed;tracks.forEach(x=>x.armed=false);t.armed=on;selectedTrack=t.id;renderTracks()},'record',{'aria-pressed':String(t.armed),'aria-label':'Arm '+t.name});
+   const mute=button(t.muted?'Muted':'Mute',()=>{t.muted=!t.muted;renderTracks()},'',{'aria-pressed':String(t.muted),'aria-label':'Mute '+t.name});
+   const volume=document.createElement('input');volume.type='range';volume.min=0;volume.max=100;volume.value=t.vol;volume.setAttribute('aria-label','Volume '+t.name);const val=node('small',String(t.vol)+'%');volume.addEventListener('input',()=>{t.vol=Number(volume.value);val.textContent=t.vol+'%'});l.append(arm,mute,volume,val);c.append(u,l);
+   const lane=node('div','','lane');lane.setAttribute('aria-label','Illustrative timeline for '+t.name);
+   if(t.example){
+    // Abstract UI block placeholders, not note data or a musical score.
+    const shapes=[[4,10,32],[19,14,52],[40,8,26],[54,17,43],[78,12,35]];
+    shapes.slice(0,t.color===2?4:5).forEach(([x,w,y])=>{const block=node('div','','block');block.style.setProperty('--left',x+'%');block.style.setProperty('--width',w+'%');block.style.setProperty('--top',y+'%');block.setAttribute('aria-hidden','true');lane.append(block)});
+   }else lane.append(node('span','Empty track','lane-empty'));
+   if(playing){const playhead=node('div','','playhead');playhead.style.setProperty('--position','12%');lane.append(playhead)}
+   row.append(c,lane);list.append(row);
+ }
+}
+function panelTitle(title,desc){const f=document.createDocumentFragment();f.append(node('h3',title),node('p',desc));return f}
+function notice(msg){return node('p',msg,'notice')}
+function labelled(label,ctrl){const w=node('div','','tool-row'),l=node('label',label);l.append(ctrl);w.append(l);return w}
+function captureStatus(msg){$('captureMessage').textContent=msg}
+function renderInspector(){
+ document.querySelectorAll('[data-panel]').forEach(b=>{b.hidden=b.dataset.panel==='lyrics'&&!lyrics();press(b,b.dataset.panel===panel)});
+ const root=$('inspector');root.replaceChildren();$('micStatus').textContent=noMic()?'Mic unavailable':'Mic simulated';
+ if(panel==='voice'){
+  root.append(panelTitle('Voice input','Turn a captured take into a new layer. All interactions here are simulated.'));
+  const choices=node('div','','capture-choice');for(const c of ['hum','beatbox','vocal']){const b=button(c[0].toUpperCase()+c.slice(1),()=>{capture=c;phase='idle';renderInspector()},'',{'aria-pressed':String(capture===c)});b.disabled=noMic();choices.append(b)}root.append(choices);
+  if(noMic()){root.append(notice('No microphone: voice features are off. Existing tracks remain playable.'));return}
+  const dest=document.createElement('select');dest.setAttribute('aria-label','Destination track');const compatible=tracks.filter(t=>capture==='beatbox'?['tabla','drumkit'].includes(t.inst):capture==='vocal'?t.inst==='vocal':enabled().includes(t.inst));
+  if(compatible.length)for(const t of compatible){const o=node('option',t.name);o.value=t.id;dest.append(o)}else{dest.append(node('option','New compatible track'))}
+  root.append(labelled('Destination',dest));
+  const st=node('div','','capture-state');st.append(node('strong',phase==='waiting'?'Waiting for next loop':phase==='complete'?'Example result available':'Ready for a take'));
+  const meter=node('div','','meter'+(phase==='waiting'?' sim-active':''));meter.setAttribute('aria-hidden','true');st.append(meter);
+  const msg=node('p',phase==='waiting'?'Simulated waiting state — no recording or input level.':phase==='complete'?'Simulated capture only; no audio or notes generated.':'Capture starts at the next loop when transport is playing.','status-text');msg.id='captureMessage';st.append(msg);root.append(st);
+  if(capture==='vocal'){const r=document.createElement('input');r.type='range';r.min=0;r.max=100;r.value=50;root.append(labelled('Pitch correction strength (preview)',r))}
+  if(phase==='idle'){root.append(button('Preview capture',()=>{if(!playing){captureStatus('Start the simulated transport first.');return}phase='waiting';renderInspector()},'primary'))}
+  if(phase==='waiting'){root.append(button('Show result state',()=>{phase='complete';renderInspector()},'primary'),button('Cancel',()=>{phase='idle';renderInspector()}))}
+  if(phase==='complete'){root.append(button('Keep example track',()=>{if(tracks.length>=8){captureStatus('Track limit reached.');return}makeTrack(capture==='vocal'?'vocal':capture==='beatbox'?'drumkit':instrument,'Preview '+capture);phase='idle';renderInspector()},'primary'),button('Discard',()=>{phase='idle';renderInspector()}))}
+ }else if(panel==='projects'){
+  root.append(panelTitle('Projects','Local browser projects in the intended app. Mockup changes are in memory only.'));
+  if(['quota','memory','migration'].includes(state()))root.append(notice($('globalNotice').textContent));
+  const field=document.createElement('input');field.placeholder='New project name';field.setAttribute('aria-label','New project name');root.append(labelled('New project',field));
+  root.append(button('Create example project',()=>{const n=field.value.trim()||'Untitled session';if(!confirm('Replace the simulated arrangement?'))return;$('projectName').textContent=n;tracks=[];selectedTrack=0;renderTracks();renderInspector()},'primary'));
+  const box=node('div','','capture-state');box.append(node('strong',$('projectName').textContent),node('small','Current example project'),button('Open current example',()=>{box.append(node('small','Already open (simulation).'))}),button('Delete example…',()=>{if(confirm('Delete this simulated project?')){$('projectName').textContent='Untitled session';tracks=[];selectedTrack=0;renderTracks();renderInspector()}}));root.append(box,node('small','Existing project rename — pending contract decision.'));
+ }else if(panel==='export'){
+  root.append(panelTitle('Export your loop','Choose the length. This mockup will not create or download files.'));
+  const count=document.createElement('input');count.type='number';count.min=1;count.value=1;root.append(labelled('Loop cycles',count));
+  const output=node('p','No export requested.','status-text');output.setAttribute('role','status');
+  root.append(button('Export WAV (preview)',()=>{output.textContent='WAV export state preview — no file created.'},'primary'));
+  if(!noCamera()){root.append(button('Export WebM (preview)',()=>{output.textContent='WebM export state preview — no file created.'}),node('small','Video includes the camera picture in the intended local download.'))}else root.append(node('small','No camera: audio export only.'));
+  root.append(output);
+ }else if(panel==='lyrics'){
+  root.append(panelTitle('Lyrics help','Demo scenario only. The intended action sends the selected vocal take and transcript to the configured service; live mode sends to Groq. Retention policy is not verified here.'));
+  root.append(notice('Demo · no content or requests sent by this mockup.'));
+  const o=node('p','No request made.','status-text');o.setAttribute('role','status');
+  root.append(button('Lyrics help (preview)',()=>{o.textContent='Demo response state — illustrative transcript/suggestions would appear here. No content sent.'},'primary'),o);
+ }
+}
+function renderStatus(){
+ const messages={keyboard:'Keyboard only: no camera or microphone. Audio studio remains available.',camera:'No camera: play with the keyboard, or allow the camera in site settings.',mic:'No microphone: voice features are off.',sample:'Tabla sounds did not load. Retry from the instrument rail.',quota:'Storage is full; export your song to keep it.',memory:'Projects will not be saved in this window.',migration:'Project Untitled session could not be opened.',lyrics:''};
+ $('globalNotice').textContent=messages[state()]||'';$('globalNotice').hidden=!messages[state()];
+ $('storageLabel').textContent=state()==='quota'?'Storage full · simulated':state()==='memory'?'Memory only · simulated':state()==='migration'?'Migration error · simulated':'Simulated local project';
+ if(state()==='sample'&&!errored){$('globalNotice').hidden=true}
+}
+function renderAll(){if(!enabled().includes(instrument))instrument='tabla';renderStatus();drawPicker();drawStage();transport();renderTracks();renderInspector()}
+for(const k of keyNames){const o=node('option',k);$('key').append(o)}
+for(let i=1;i<=8;i++){const o=node('option',String(i));$('bars').append(o)}$('bars').value='4';
+$('scenario').addEventListener('change',()=>setScenario(state()));
+$('day16').addEventListener('change',renderAll);
+$('retry').addEventListener('click',()=>{errored=false;renderAll();showFeedback('Retry state resolved in simulation')});
+$('play').addEventListener('click',()=>{playing=!playing;if(!playing)recording=false;transport();renderTracks()});
+$('stop').addEventListener('click',()=>{playing=false;recording=false;phase='idle';transport();renderTracks();renderInspector()});
+$('record').addEventListener('click',()=>{if(!tracks.some(t=>t.armed)){$('timelineStatus').textContent='Arm a track before recording.';return}recording=!recording;if(recording)playing=true;transport();renderTracks();$('timelineStatus').textContent=recording?'Recording indicator preview — no capture.':'Stopped recording preview.'});
+for(const id of ['metro','mirror'])$(id).addEventListener('click',()=>{const b=$(id);press(b,b.getAttribute('aria-pressed')!=='true');if(id==='mirror')drawStage()});
+for(const id of ['key','scale'])$(id).addEventListener('change',drawStage);
+$('bars').addEventListener('change',renderTracks);
+$('tempo').addEventListener('change',()=>{if(!$('tempo').checkValidity())$('tempo').value=96});
+$('addTrack').addEventListener('click',()=>{if(tracks.length<8)makeTrack(instrument)});
+$('quantizeTrack').addEventListener('change',()=>{selectedTrack=Number($('quantizeTrack').value);$('quantize').value=selected()?.q??0;$('quantizeValue').textContent=$('quantize').value+'%'});
+$('quantize').addEventListener('input',()=>{if(selected())selected().q=Number($('quantize').value);$('quantizeValue').textContent=$('quantize').value+'%';$('timelineStatus').textContent='Quantize control preview — no note data.'});
+$('undo').addEventListener('click',()=>{$('timelineStatus').textContent='Undo state preview — no recorded take.'});
+$('removeTrack').addEventListener('click',()=>{if(!selected())return;if(confirm('Remove the selected example track?')){tracks=tracks.filter(t=>t.id!==selectedTrack);selectedTrack=tracks[0]?.id??0;renderTracks();renderInspector()}});
+document.querySelectorAll('[data-panel],[data-open-panel]').forEach(b=>b.addEventListener('click',()=>{showPanel(b.dataset.panel||b.dataset.openPanel);if(b.dataset.openPanel)$('inspectorHeading').scrollIntoView({block:'nearest'})}));
+$('theme').addEventListener('click',()=>{const light=document.documentElement.dataset.theme!=='light';document.documentElement.dataset.theme=light?'light':'dark';press($('theme'),light);$('theme').textContent=light?'Dark theme':'Light theme'});
+$('startPreview').addEventListener('click',()=>$('startDialog').showModal());
+$('startDevices').addEventListener('click',()=>{$('startDialog').close();setScenario('normal')});
+$('startKeyboard').addEventListener('click',()=>{$('startDialog').close();setScenario('keyboard')});
+document.addEventListener('keydown',e=>{
+ if(e.repeat||e.ctrlKey||e.metaKey||e.altKey||document.querySelector('dialog[open]')||['INPUT','SELECT','TEXTAREA','BUTTON'].includes(document.activeElement?.tagName))return;
+ const k=e.key.toUpperCase();const i=keyboardLabels.indexOf(k);
+ if(i>=0 && activeSurfaces[i]&&!activeSurfaces[i].b.disabled){e.preventDefault();stageClick(activeSurfaces[i].b,activeSurfaces[i].label)}
+ else if(k==='H'&&instrument==='tabla'&&!errored){e.preventDefault();showFeedback('dha')}
+});
+document.addEventListener('keyup',e=>{if(keyboardLabels.includes(e.key.toUpperCase()))document.querySelectorAll('.surface.active').forEach(el=>el.classList.remove('active'))});
+document.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>$(b.dataset.close).close()));
+function info(title,lines){$('infoTitle').textContent=title;$('infoContent').replaceChildren(...lines.map(t=>node('p',t)));$('infoDialog').showModal()}
+$('debugPreview').addEventListener('click',()=>info('Debug panel preview',['FPS — not measured · Tracking — not running','Time source — unavailable · Output/base latency — not measured','Prediction — not running · Missed frames — unavailable','Production debug panel requires ?debug and actual contracted values.']));
+$('credits').addEventListener('click',()=>info('Credits preview',['Intended credits: licensed sample manifest, MediaPipe, hand model, Basic Pitch and required attribution.','See SAMPLES.md and TECH_SPEC §4. No media or models are included in this reference.']));
+renderAll();
+</script>
+</body>
+</html>
