@@ -1,6 +1,109 @@
-// L0 stub, replaced by L1
+import {
+  FilesetResolver,
+  HandLandmarker,
+  type HandLandmarkerOptions,
+} from '@mediapipe/tasks-vision'
+
+import { DEFAULT_KEY, DEFAULT_SCALE, ENABLED_INSTRUMENTS } from '../contracts/constants'
+import { bus } from '../contracts/bus'
+import { INSTRUMENTS } from '../contracts/instruments'
+import type { PlayableInstrumentId } from '../contracts/types'
+import { createLandmarkRecorder } from './recorder'
+import { startVisionTracker } from './tracker'
+
+const modelAssetPath = '/models/hand_landmarker.task'
+const wasmPath = '/mediapipe/wasm'
+
+const options = (delegate: 'GPU' | 'CPU'): HandLandmarkerOptions => ({
+  baseOptions: { modelAssetPath, delegate },
+  runningMode: 'VIDEO',
+  numHands: 2,
+})
+
+async function createHandLandmarker(): Promise<HandLandmarker> {
+  const fileset = await FilesetResolver.forVisionTasks(wasmPath, false)
+  try {
+    return await HandLandmarker.createFromOptions(fileset, options('GPU'))
+  } catch (error) {
+    console.error('HandLandmarker GPU delegate failed; retrying on CPU', error)
+    return HandLandmarker.createFromOptions(fileset, options('CPU'))
+  }
+}
+
+function recordInstrument(params: URLSearchParams): PlayableInstrumentId | undefined {
+  if (!params.has('record')) return undefined
+  const requested = params.get('record')
+  if (!requested) return ENABLED_INSTRUMENTS[0]
+  if (requested in INSTRUMENTS) return requested as PlayableInstrumentId
+  console.error(`Unknown record instrument: ${requested}`)
+  return undefined
+}
+
+function cameraDetails(video: HTMLVideoElement) {
+  const stream = video.srcObject instanceof MediaStream ? video.srcObject : undefined
+  const track = stream?.getVideoTracks()[0]
+  const settings = track?.getSettings()
+  return {
+    label: track?.label ?? '',
+    width: settings?.width ?? video.videoWidth,
+    height: settings?.height ?? video.videoHeight,
+    frameRate: settings?.frameRate ?? 0,
+  }
+}
+
 export function startVision(video: HTMLVideoElement, ctx: AudioContext): () => void {
-  void video
-  void ctx
-  return () => undefined
+  if (!video.requestVideoFrameCallback || !video.cancelVideoFrameCallback) {
+    console.error('Video frame callbacks are unavailable; hand tracking is disabled')
+    return () => undefined
+  }
+
+  const params = new URLSearchParams(window.location.search)
+  const instrument = recordInstrument(params)
+  const recorder = instrument
+    ? createLandmarkRecorder({
+        instrument,
+        key: DEFAULT_KEY,
+        scale: DEFAULT_SCALE,
+        camera: cameraDetails(video),
+      })
+    : undefined
+  const downloadButton = recorder ? document.createElement('button') : undefined
+  if (downloadButton && recorder) {
+    downloadButton.type = 'button'
+    downloadButton.dataset.landmarkDownload = ''
+    downloadButton.textContent = 'Download landmark take'
+    downloadButton.addEventListener('click', () => recorder.download())
+    ;(video.parentElement ?? document.body).append(downloadButton)
+  }
+
+  let stopped = false
+  let stopTracker: (() => void) | undefined
+  void createHandLandmarker()
+    .then((landmarker) => {
+      if (stopped) {
+        landmarker.close()
+        return
+      }
+      stopTracker = startVisionTracker({
+        video,
+        ctx,
+        landmarker,
+        predict: params.get('predict') !== '0',
+        emitHandFrame: (frame) => bus.emit('hand:frame', frame),
+        emitVisionStats: (stats) => bus.emit('vision:stats', stats),
+        onRecordedFrame: recorder
+          ? (frame, metadata) => recorder.addFrame(frame, metadata)
+          : undefined,
+      })
+    })
+    .catch((error) => {
+      console.error('Hand tracking could not load', error)
+    })
+
+  return () => {
+    if (stopped) return
+    stopped = true
+    stopTracker?.()
+    downloadButton?.remove()
+  }
 }
