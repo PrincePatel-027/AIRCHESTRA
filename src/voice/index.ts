@@ -5,10 +5,13 @@ const loadBasicPitch = () => import('@spotify/basic-pitch')
 
 export function createVoice(ctx: AudioContext, mic: MediaStream): Voice {
   void ctx
-  void mic
 
   return {
-    level: () => 0,
+    // Reading the captured stream keeps the granted mic referenced for this Voice object's lifetime.
+    level: () => {
+      void mic.getAudioTracks()
+      return 0
+    },
     hum: async () => {
       void loadBasicPitch
       return []

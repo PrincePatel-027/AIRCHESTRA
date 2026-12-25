@@ -107,6 +107,7 @@ export async function startAirchestra(
   dependencies: StartupDependencies = defaultDependencies,
 ): Promise<void> {
   const mode = await dependencies.showStart(root)
+  root.dataset.startMode = mode
   const ctx = dependencies.createAudioContext()
   dependencies.setToneContext(ctx)
   await ctx.resume()
@@ -139,9 +140,12 @@ export async function startAirchestra(
   const video = dependencies.createVideoElement()
 
   if (media.camera && cameraStream) {
+    video.dataset.cameraPreview = ''
+    video.autoplay = true
     video.muted = true
     video.playsInline = true
     video.srcObject = cameraStream
+    root.append(video)
     await video.play().catch(() => undefined)
   }
 

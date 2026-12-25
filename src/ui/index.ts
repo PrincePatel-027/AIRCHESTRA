@@ -4,7 +4,7 @@ import type { StartMode } from '../contracts/types'
 
 export function showStart(root: HTMLElement): Promise<StartMode> {
   root.innerHTML = `
-    <main aria-labelledby="airchestra-title">
+    <main data-start-screen aria-labelledby="airchestra-title">
       <h1 id="airchestra-title">Airchestra</h1>
       <h2>Play instruments in the air, with your hands and your voice.</h2>
       <p>Airchestra uses your <strong>camera</strong> to see where your hands are, and your <strong>microphone</strong> to hear you hum, beatbox and sing.</p>
@@ -62,6 +62,21 @@ export function mountUI(
     media: { camera: boolean; mic: boolean }
   },
 ): void {
-  void root
-  void deps
+  const mode = root.dataset.startMode === 'devices' ? 'devices' : 'keyboard'
+  root.querySelector('[data-start-screen]')?.remove()
+  root.querySelector('[data-studio-status]')?.remove()
+
+  const status = document.createElement('main')
+  status.dataset.studioStatus = ''
+  status.innerHTML = `
+    <h1>Airchestra</h1>
+    <p>Started in ${mode} mode</p>
+    <p>Camera: ${deps.media.camera ? 'on' : 'off'}</p>
+    <p>Microphone: ${deps.media.mic ? 'on' : 'off'}</p>
+  `
+  root.append(status)
+
+  void deps.ctx
+  void deps.studio
+  void deps.voice
 }

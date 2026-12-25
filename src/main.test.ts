@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { InstrumentRack, Studio, Voice } from './contracts/api'
 import type { StartMode } from './contracts/types'
 import { startAirchestra } from './main'
-import { showStart } from './ui'
+import { mountUI as mountUIStub, showStart } from './ui'
+import { createVoice as createVoiceStub } from './voice'
 
 vi.mock('tone', () => ({ setContext: vi.fn() }))
 
@@ -36,12 +37,16 @@ function createHarness(mode: StartMode = 'keyboard') {
   } as unknown as InstrumentRack
   const studio = {} as Studio
   const voice = {} as Voice
-  const video = {
-    muted: false,
-    playsInline: false,
-    srcObject: null,
-    play: vi.fn(async () => undefined),
-  } as unknown as HTMLVideoElement
+  const video = document.createElement('video')
+  Object.defineProperty(video, 'play', {
+    configurable: true,
+    value: vi.fn(async () => undefined),
+  })
+  Object.defineProperty(video, 'srcObject', {
+    configurable: true,
+    writable: true,
+    value: null,
+  })
   const getUserMedia = vi.fn<(constraints: MediaStreamConstraints) => Promise<MediaStream>>(
     async () => {
       throw new DOMException('denied', 'NotAllowedError')
@@ -54,7 +59,9 @@ function createHarness(mode: StartMode = 'keyboard') {
     makeStream(tracks),
   )
   const createVoice = vi.fn<StartupDependencies['createVoice']>(() => voice)
-  const mountUI = vi.fn<StartupDependencies['mountUI']>()
+  const mountUI = vi.fn<StartupDependencies['mountUI']>((root, deps) =>
+    mountUIStub(root, deps),
+  )
   const startVision = vi.fn<StartupDependencies['startVision']>(() => () => undefined)
   const createAudioContext = vi.fn<StartupDependencies['createAudioContext']>(() => ctx)
   const setToneContext = vi.fn<StartupDependencies['setToneContext']>()
@@ -99,6 +106,17 @@ function createHarness(mode: StartMode = 'keyboard') {
 afterEach(() => {
   document.body.innerHTML = ''
   vi.restoreAllMocks()
+})
+
+describe('voice stub', () => {
+  it('keeps the granted microphone stream referenced for its lifetime', () => {
+    const getAudioTracks = vi.fn(() => [makeTrack('audio')])
+    const mic = { getAudioTracks } as unknown as MediaStream
+    const voice = createVoiceStub({} as AudioContext, mic)
+
+    expect(voice.level()).toBe(0)
+    expect(getAudioTracks).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('showStart', () => {
@@ -183,6 +201,27 @@ describe('startAirchestra media wiring', () => {
     })
   })
 
+  it('replaces the start choices with keyboard-mode status after selection', async () => {
+    const root = document.createElement('div')
+    const harness = createHarness('keyboard')
+    harness.dependencies.showStart = showStart
+
+    const startup = startAirchestra(root, harness.dependencies)
+    expect(root.querySelector('[data-start-mode="devices"]')).not.toBeNull()
+    expect(root.querySelector('[data-start-mode="keyboard"]')).not.toBeNull()
+
+    root.querySelector<HTMLButtonElement>('[data-start-mode="keyboard"]')?.click()
+    await startup
+
+    expect(root.querySelector('[data-start-mode="devices"]')).toBeNull()
+    expect(root.querySelector('[data-start-mode="keyboard"]')).toBeNull()
+    expect(root.querySelector('[data-studio-status]')?.textContent).toContain(
+      'Started in keyboard mode',
+    )
+    expect(root.querySelector('[data-studio-status]')?.textContent).toContain('Camera: off')
+    expect(root.querySelector('[data-studio-status]')?.textContent).toContain('Microphone: off')
+  })
+
   it('requests camera and microphone separately with the contracted constraints', async () => {
     const root = document.createElement('div')
     const harness = createHarness('devices')
@@ -202,6 +241,11 @@ describe('startAirchestra media wiring', () => {
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
     })
     expect(harness.mountUI.mock.calls[0][1].media).toEqual({ camera: true, mic: true })
+    expect(root.querySelector('[data-studio-status]')?.textContent).toContain(
+      'Started in devices mode',
+    )
+    expect(root.querySelector('[data-studio-status]')?.textContent).toContain('Camera: on')
+    expect(root.querySelector('[data-studio-status]')?.textContent).toContain('Microphone: on')
   })
 
   it('retries an overconstrained camera exactly once with basic video constraints', async () => {
@@ -277,6 +321,26 @@ describe('startAirchestra media wiring', () => {
     expect(harness.startVision).toHaveBeenCalledWith(harness.video, harness.ctx)
     expect(harness.createVoice.mock.calls[0][1].getAudioTracks()).toHaveLength(0)
     expect(harness.mountUI.mock.calls[0][1].media).toEqual({ camera: true, mic: false })
+  })
+
+  it('shows video in the DOM only when a camera was granted', async () => {
+    const cameraRoot = document.createElement('div')
+    const cameraHarness = createHarness('devices')
+    const camera = makeStream([makeTrack('video')])
+    cameraHarness.getUserMedia.mockImplementation(async (constraints) => {
+      if (constraints.video) return camera
+      throw new DOMException('microphone denied', 'NotAllowedError')
+    })
+
+    await startAirchestra(cameraRoot, cameraHarness.dependencies)
+
+    expect(cameraRoot.querySelector('video[data-camera-preview]')).toBe(cameraHarness.video)
+
+    const deniedRoot = document.createElement('div')
+    const deniedHarness = createHarness('devices')
+    await startAirchestra(deniedRoot, deniedHarness.dependencies)
+
+    expect(deniedRoot.querySelector('video[data-camera-preview]')).toBeNull()
   })
 
   it('continues safely when both device requests are refused', async () => {
