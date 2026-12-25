@@ -1,8 +1,11 @@
 # Airchestra — Development status
 
 **Maintainer:** Prince (L0 / technical lead)  
-**Snapshot:** 2026-12-24 — documentation-only, before L0 foundation  
-**Source baseline:** the 14-file Airchestra context package, expanded with Priority 1 operations, Priority 0 Rounds 1–2, Priority 2 quality/security/release planning, and two-person execution planning. No application source, Git history, issue tracker, CI runs or release was supplied for this update.
+**Snapshot:** 2026-12-25 — Day 1 L0 foundation work active on [Draft PR #1](https://github.com/PrincePatel-027/AIRCHESTRA/pull/1); not merged
+
+**Day 1:** 2026-12-25 — Prince and Vraj
+
+**Source baseline:** repository `main` at `a5073a5`; `l0-foundation` contains TASKS L0.1–L0.3 and the accepted review corrections. Vraj reviewed the slice with Kiro Auto and a Claude Opus 5.5 addendum; the PR remains draft and the full L0 gate is still open.
 
 This page answers "where are we now?" It is a navigation snapshot, not a second backlog or a new release gate. The maintainer updates it after each accepted handoff or integration checkpoint. Agents report changes through their issue and PR; they do not independently edit this shared page.
 
@@ -32,7 +35,7 @@ No instructions, values, scope or acceptance criteria are redefined in this file
 
 | Lane | Existing branch name | State | Next action / dependency |
 |---|---|---|---|
-| L0 | `l0-foundation` | Ready for planning; not implemented in supplied archive | Prince initializes repository and performs TASKS L0.1–L0.7 after resolving relevant documentation blockers |
+| L0 | `l0-foundation` | L0.1–L0.3 implemented and reviewed on [Draft PR #1](https://github.com/PrincePatel-027/AIRCHESTRA/pull/1); review fixes applied, full gate open | Prince completes L0.4–L0.7 and the required startup/manual evidence before merge |
 | L1 | `l1-vision` | Waiting | L0 green/frozen; first tracker/recorder PR and day-4 spike |
 | L2 | `l2-sound` | Waiting | L0 green/frozen; follow SAMPLES and INSTRUMENTS |
 | L3 | `l3-studio` | Waiting | L0 green/frozen; implement against rack/typed contracts |
@@ -41,7 +44,7 @@ No instructions, values, scope or acceptance criteria are redefined in this file
 | L6 | `l6-ui` | Waiting | L0 frozen; design documents approved before visual implementation |
 | L7 | `l7-bench` | Waiting | L0; report skeleton and method; no L7 work is on the L1–L6 critical path |
 
-Next integration milestone: L0 handoff. Prince owns L0/L1/L3/L4/L5; Vraj owns L2/L6/L7 with Prince backup on L7. Both use the 30-day schedule, one hour/day each; the first actual session date is pending. Follow the authoritative checkpoint table in [TASKS.md](TASKS.md#integration-checkpoints-prince), not relative deadlines entered here.
+Next integration milestone: L0 handoff. Prince owns L0/L1/L3/L4/L5; Vraj owns L2/L6/L7 with Prince backup on L7. Day 1 began on 2026-12-25 with Prince and Vraj under the 30-day schedule, one hour/day each. Follow the authoritative checkpoint table in [TASKS.md](TASKS.md#integration-checkpoints-prince), not relative deadlines entered here.
 
 ## Issue and PR operating procedure
 
