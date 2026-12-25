@@ -53,4 +53,78 @@ describe('bus', () => {
     unsubscribeThrowing()
     unsubscribeFollowing()
   })
+
+  it('ignores a second unsubscribe and keeps other subscribers', () => {
+    const calls: string[] = []
+    const unsubscribeFirst = bus.on('note:off', () => calls.push('first'))
+    unsubscribeFirst()
+    const unsubscribeSecond = bus.on('note:off', () => calls.push('second'))
+
+    unsubscribeFirst()
+    bus.emit('note:off', { id: 'a', time: 1 })
+
+    expect(calls).toEqual(['second'])
+    unsubscribeSecond()
+  })
+
+  it('keeps one delivery when the same handler is subscribed twice and unsubscribed once', () => {
+    const calls: string[] = []
+    const handler = ({ id }: { id: string }) => calls.push(id)
+    const unsubscribeA = bus.on('note:off', handler)
+    const unsubscribeB = bus.on('note:off', handler)
+
+    unsubscribeA()
+    unsubscribeA()
+    bus.emit('note:off', { id: 'h', time: 1 })
+
+    expect(calls).toEqual(['h'])
+    unsubscribeB()
+    bus.emit('note:off', { id: 'gone', time: 2 })
+    expect(calls).toEqual(['h'])
+  })
+
+  it('does not skip handlers when one unsubscribes during emit', () => {
+    const calls: string[] = []
+    const unsubscribeFirst = bus.on('note:off', () => {
+      calls.push('first')
+      unsubscribeFirst()
+    })
+    const unsubscribeSecond = bus.on('note:off', () => calls.push('second'))
+
+    bus.emit('note:off', { id: 'a', time: 1 })
+    bus.emit('note:off', { id: 'b', time: 2 })
+
+    expect(calls).toEqual(['first', 'second', 'second'])
+    unsubscribeSecond()
+  })
+
+  it('does not call a handler subscribed during emit until the next emit', () => {
+    const calls: string[] = []
+    let unsubscribeLate: VoidFunction | undefined
+    const unsubscribeFirst = bus.on('note:off', () => {
+      calls.push('first')
+      unsubscribeLate ??= bus.on('note:off', () => calls.push('late'))
+    })
+
+    bus.emit('note:off', { id: 'a', time: 1 })
+    expect(calls).toEqual(['first'])
+    bus.emit('note:off', { id: 'b', time: 2 })
+    expect(calls).toEqual(['first', 'first', 'late'])
+    unsubscribeFirst()
+    unsubscribeLate?.()
+  })
+
+  it('skips a handler removed by an earlier handler in the same emit', () => {
+    const calls: string[] = []
+    const unsubscribeFirst = bus.on('note:off', () => {
+      calls.push('first')
+      unsubscribeSecond()
+    })
+    const unsubscribeSecond = bus.on('note:off', () => calls.push('second'))
+
+    bus.emit('note:off', { id: 'a', time: 1 })
+
+    expect(calls).toEqual(['first'])
+    unsubscribeFirst()
+  })
 })

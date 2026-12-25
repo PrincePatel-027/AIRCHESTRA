@@ -32,6 +32,7 @@ export interface InstrumentDef {
   lineHand: 'any' | 'Left' | 'Right' // which hand plays the lines
   lines: readonly Line[]
   rects: readonly Rect[]
+  extraNotes?: { id: string; label: string; note: number }[]
   samples: readonly string[] // file names under public/samples/<id>/
   velocityLayers: readonly number[] // layer = 1 + number of thresholds <= velocity; [] = one layer
 }
@@ -62,6 +63,7 @@ export const INSTRUMENTS: Readonly<Record<PlayableInstrumentId, InstrumentDef>> 
       { id: 'na', label: 'na', note: 60, x0: 0.79, x1: 0.94, y: 0.7 },
     ],
     rects: [],
+    extraNotes: [{ id: 'dha', label: 'dha', note: 65 }],
     samples: [
       'na_v1.wav',
       'na_v2.wav',

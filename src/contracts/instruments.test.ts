@@ -1,13 +1,30 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  BEATBOX_MAP,
   INSTRUMENTS,
+  KEY_PITCH_CLASS,
   SCALE_INTERVALS,
   degreeToMidi,
   mirrorInstrument,
   snapToScale,
 } from './instruments'
-import type { Scale } from './types'
+import type { Key, Scale } from './types'
+
+const expectedKeyPitchClass: Readonly<Record<Key, number>> = {
+  C: 0,
+  'C#': 1,
+  D: 2,
+  'D#': 3,
+  E: 4,
+  F: 5,
+  'F#': 6,
+  G: 7,
+  'G#': 8,
+  A: 9,
+  'A#': 10,
+  B: 11,
+}
 
 const expectedScaleIntervals: Readonly<Record<Scale, readonly number[]>> = {
   major: [0, 2, 4, 5, 7, 9, 11],
@@ -25,6 +42,9 @@ const expectedScaleMidi: Readonly<Record<Scale, readonly number[]>> = {
   kafi: [60, 62, 63, 65, 67, 69, 70],
 }
 
+const documentedKeys = Object.keys(expectedKeyPitchClass) as Key[]
+const documentedScales = Object.keys(expectedScaleIntervals) as Scale[]
+
 describe('degreeToMidi', () => {
   it('matches the documented C major degrees 0 through 14', () => {
     const expected = [60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79, 81, 83, 84]
@@ -33,12 +53,40 @@ describe('degreeToMidi', () => {
   })
 
   it('matches every documented scale interval table', () => {
-    for (const scale of Object.keys(expectedScaleIntervals) as Scale[]) {
+    for (const scale of documentedScales) {
       expect(SCALE_INTERVALS[scale]).toEqual(expectedScaleIntervals[scale])
       expect(expectedScaleMidi[scale].map((_, degree) => degreeToMidi('C', scale, degree))).toEqual(
         expectedScaleMidi[scale],
       )
     }
+  })
+
+  it('matches all twelve documented key pitch classes', () => {
+    expect(KEY_PITCH_CLASS).toEqual(expectedKeyPitchClass)
+  })
+
+  it('keeps the fifteen keys pads within the documented 60 to 95 range', () => {
+    const notes = documentedKeys.flatMap((key) =>
+      documentedScales.flatMap((scale) =>
+        Array.from({ length: 15 }, (_, degree) => degreeToMidi(key, scale, degree)),
+      ),
+    )
+
+    expect(Math.min(...notes)).toBe(60)
+    expect(Math.max(...notes)).toBe(95)
+    expect(notes.every((note) => note >= 60 && note <= 95)).toBe(true)
+  })
+
+  it('keeps sitar degrees minus seven through seven within the documented 48 to 83 range', () => {
+    const notes = documentedKeys.flatMap((key) =>
+      documentedScales.flatMap((scale) =>
+        Array.from({ length: 15 }, (_, index) => degreeToMidi(key, scale, index - 7)),
+      ),
+    )
+
+    expect(Math.min(...notes)).toBe(48)
+    expect(Math.max(...notes)).toBe(83)
+    expect(notes.every((note) => note >= 48 && note <= 83)).toBe(true)
   })
 })
 
@@ -61,6 +109,35 @@ describe('snapToScale', () => {
     ['kafi', 61, 60],
   ] as const)('chooses the lower %s scale note on a tie', (scale, pitch, expected) => {
     expect(snapToScale(pitch, 'C', scale)).toBe(expected)
+  })
+})
+
+describe('instrument contract data', () => {
+  it('matches the documented beatbox note map', () => {
+    expect(BEATBOX_MAP).toEqual({
+      kick: { drumkit: 36, tabla: 65 },
+      snare: { drumkit: 38, tabla: 60 },
+      hat: { drumkit: 42, tabla: 62 },
+    })
+  })
+
+  it('matches the documented sample counts for every instrument', () => {
+    const expectedSampleCounts = {
+      tabla: 12,
+      drumkit: 24,
+      keys: 34,
+      guitar: 13,
+      sitar: 13,
+      theremin: 0,
+    } as const
+
+    for (const instrument of Object.keys(expectedSampleCounts) as (keyof typeof INSTRUMENTS)[]) {
+      expect(INSTRUMENTS[instrument].samples).toHaveLength(expectedSampleCounts[instrument])
+    }
+  })
+
+  it('exposes tabla dha as the documented extra note', () => {
+    expect(INSTRUMENTS.tabla.extraNotes).toEqual([{ id: 'dha', label: 'dha', note: 65 }])
   })
 })
 
@@ -127,5 +204,25 @@ describe('mirrorInstrument', () => {
     })
     expect(mirrored.rects[1].x0).toBeCloseTo(0.5, 10)
     expect(mirrored.rects[1].x1).toBeCloseTo(0.96, 10)
+  })
+
+  it('does not mutate any input instrument', () => {
+    for (const instrument of Object.values(INSTRUMENTS)) {
+      const before = structuredClone(instrument)
+
+      mirrorInstrument(instrument)
+
+      expect(instrument).toEqual(before)
+    }
+  })
+
+  it('leaves extra notes unchanged', () => {
+    const extraNotes = [{ id: 'reference', label: 'reference', note: 60 }]
+    const instrument = { ...INSTRUMENTS.guitar, extraNotes }
+
+    const mirrored = mirrorInstrument(instrument)
+
+    expect(mirrored.extraNotes).toBe(extraNotes)
+    expect(instrument.extraNotes).toBe(extraNotes)
   })
 })

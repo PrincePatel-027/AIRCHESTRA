@@ -41,12 +41,15 @@ export const bus: {
   on<K extends keyof Events>(k: K, fn: (e: Events[K]) => void): () => void {
     const eventHandlers = handlers.get(k) ?? new Set<Handler>()
     handlers.set(k, eventHandlers)
-    const handler = fn as unknown as Handler
+    // One wrapper per subscription, so the same fn can be subscribed twice.
+    const handler: Handler = (e) => fn(e as Events[K])
     eventHandlers.add(handler)
 
     return () => {
-      eventHandlers.delete(handler)
-      if (eventHandlers.size === 0) {
+      // Look the set up again: a stale set may have been replaced after it emptied.
+      const current = handlers.get(k)
+      current?.delete(handler)
+      if (current?.size === 0) {
         handlers.delete(k)
       }
     }
@@ -56,7 +59,9 @@ export const bus: {
     const eventHandlers = handlers.get(k)
     if (!eventHandlers) return
 
-    for (const handler of eventHandlers) {
+    // Snapshot: handlers added during emit wait for the next emit.
+    for (const handler of [...eventHandlers]) {
+      if (!eventHandlers.has(handler)) continue
       try {
         handler(e)
       } catch (error) {
