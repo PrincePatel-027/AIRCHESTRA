@@ -86,7 +86,18 @@ async function requestDevice(
 
   try {
     return await dependencies.getUserMedia(constraints)
-  } catch {
+  } catch (error) {
+    if (
+      name === 'camera' &&
+      error instanceof DOMException &&
+      error.name === 'OverconstrainedError'
+    ) {
+      try {
+        return await dependencies.getUserMedia({ video: true })
+      } catch {
+        return undefined
+      }
+    }
     return undefined
   }
 }

@@ -47,9 +47,9 @@ function createHarness(mode: StartMode = 'keyboard') {
       throw new DOMException('denied', 'NotAllowedError')
     },
   )
-  const getPermissionState = vi.fn<
-    (name: DevicePermission) => Promise<PermissionResult>
-  >(async () => 'unknown')
+  const getPermissionState = vi.fn<(name: DevicePermission) => Promise<PermissionResult>>(
+    async () => 'unknown',
+  )
   const createMediaStream = vi.fn<StartupDependencies['createMediaStream']>((tracks) =>
     makeStream(tracks),
   )
@@ -110,8 +110,12 @@ describe('showStart', () => {
       resolved = true
     })
 
-    expect(root.textContent).toContain('Play instruments in the air, with your hands and your voice.')
-    expect(root.textContent).toContain('Camera images and hand positions are processed on this computer')
+    expect(root.textContent).toContain(
+      'Play instruments in the air, with your hands and your voice.',
+    )
+    expect(root.textContent).toContain(
+      'Camera images and hand positions are processed on this computer',
+    )
     expect(root.textContent).toContain('Use the keyboard instead')
     expect(root.textContent).toContain('What is stored')
 
@@ -198,6 +202,47 @@ describe('startAirchestra media wiring', () => {
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
     })
     expect(harness.mountUI.mock.calls[0][1].media).toEqual({ camera: true, mic: true })
+  })
+
+  it('retries an overconstrained camera exactly once with basic video constraints', async () => {
+    const root = document.createElement('div')
+    const harness = createHarness('devices')
+    const camera = makeStream([makeTrack('video')])
+    const microphone = makeStream([makeTrack('audio')])
+    let cameraAttempts = 0
+    harness.getUserMedia.mockImplementation(async (constraints) => {
+      if (constraints.video) {
+        cameraAttempts += 1
+        if (cameraAttempts === 1) {
+          throw new DOMException('camera constraints unavailable', 'OverconstrainedError')
+        }
+        return camera
+      }
+      return microphone
+    })
+
+    await startAirchestra(root, harness.dependencies)
+
+    expect(cameraAttempts).toBe(2)
+    expect(harness.getUserMedia).toHaveBeenCalledTimes(3)
+    expect(harness.getUserMedia).toHaveBeenCalledWith({ video: true })
+    expect(harness.mountUI.mock.calls[0][1].media).toEqual({ camera: true, mic: true })
+  })
+
+  it('does not retry a camera NotAllowedError', async () => {
+    const root = document.createElement('div')
+    const harness = createHarness('devices')
+    const microphone = makeStream([makeTrack('audio')])
+    harness.getUserMedia.mockImplementation(async (constraints) => {
+      if (constraints.video) throw new DOMException('camera denied', 'NotAllowedError')
+      return microphone
+    })
+
+    await startAirchestra(root, harness.dependencies)
+
+    expect(harness.getUserMedia).toHaveBeenCalledTimes(2)
+    expect(harness.getUserMedia).not.toHaveBeenCalledWith({ video: true })
+    expect(harness.mountUI.mock.calls[0][1].media).toEqual({ camera: false, mic: true })
   })
 
   it('keeps the microphone when the camera request is refused', async () => {
