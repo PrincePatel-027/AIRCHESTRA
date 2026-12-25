@@ -1,0 +1,105 @@
+import type { HandLandmarkerResult } from '@mediapipe/tasks-vision'
+
+import { FRAME_LAG_MS } from '../contracts/constants'
+import type { HandFrame, VisionStats } from '../contracts/types'
+import { perfToAudio } from '../contracts/clock'
+
+type TimeSource = HandFrame['timeSource']
+
+export interface VisionLandmarker {
+  detectForVideo(video: HTMLVideoElement, timestamp: number): HandLandmarkerResult
+  close(): void
+}
+
+export interface VisionTrackerOptions {
+  video: HTMLVideoElement
+  ctx: AudioContext
+  landmarker: VisionLandmarker
+  emitHandFrame(frame: HandFrame): void
+  emitVisionStats(stats: VisionStats): void
+  onRecordedFrame?(frame: HandFrame, metadata: VideoFrameCallbackMetadata): void
+  now?: () => number
+  predict?: boolean
+}
+
+function toHandFrame(
+  result: HandLandmarkerResult,
+  time: number,
+  timeSource: TimeSource,
+): HandFrame {
+  const hands = result.landmarks.flatMap((landmarks, index) => {
+    const category = result.handedness[index]?.[0]
+    if (!category) return []
+
+    return [
+      {
+        handedness: category.categoryName === 'Left' ? ('Right' as const) : ('Left' as const),
+        landmarks: landmarks.map((landmark) => ({
+          x: 1 - landmark.x,
+          y: landmark.y,
+          z: landmark.z,
+        })),
+        score: category.score,
+      },
+    ]
+  })
+
+  return { time, timeSource, hands }
+}
+
+export function startVisionTracker(options: VisionTrackerOptions): () => void {
+  const now = options.now ?? (() => performance.now())
+  const predict = options.predict ?? true
+  let stopped = false
+  let callbackId: number | undefined
+  let timeSource: TimeSource | null = null
+  let lastTimestampMs = Number.NEGATIVE_INFINITY
+  let statsStartedAt = now()
+  let processedFrames = 0
+  let totalTrackingMs = 0
+
+  const onFrame: VideoFrameRequestCallback = (callbackNow, metadata) => {
+    if (stopped) return
+    callbackId = options.video.requestVideoFrameCallback(onFrame)
+
+    timeSource ??= metadata.captureTime !== undefined ? 'captureTime' : 'presentationTime'
+    const rawTimestamp =
+      timeSource === 'captureTime' ? metadata.captureTime : metadata.presentationTime
+    if (rawTimestamp === undefined) return
+
+    const timestampMs = rawTimestamp - FRAME_LAG_MS[timeSource]
+    if (timestampMs <= lastTimestampMs) return
+    lastTimestampMs = timestampMs
+
+    const trackingStartedAt = now()
+    const result = options.landmarker.detectForVideo(options.video, timestampMs)
+    totalTrackingMs += now() - trackingStartedAt
+    processedFrames += 1
+
+    const frame = toHandFrame(result, perfToAudio(options.ctx, timestampMs), timeSource)
+    options.emitHandFrame(frame)
+    options.onRecordedFrame?.(frame, metadata)
+
+    const statsElapsedMs = callbackNow - statsStartedAt
+    if (statsElapsedMs >= 1_000) {
+      options.emitVisionStats({
+        fps: (processedFrames * 1_000) / statsElapsedMs,
+        trackMs: totalTrackingMs / processedFrames,
+        timeSource,
+        predict,
+      })
+      statsStartedAt = callbackNow
+      processedFrames = 0
+      totalTrackingMs = 0
+    }
+  }
+
+  callbackId = options.video.requestVideoFrameCallback(onFrame)
+
+  return () => {
+    if (stopped) return
+    stopped = true
+    if (callbackId !== undefined) options.video.cancelVideoFrameCallback(callbackId)
+    options.landmarker.close()
+  }
+}
