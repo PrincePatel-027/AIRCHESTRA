@@ -102,6 +102,36 @@ async function requestDevice(
   }
 }
 
+export function reportStartupError(root: HTMLElement, error: unknown): void {
+  console.error('Airchestra startup failed', error)
+  const existing = root.querySelector<HTMLElement>('[data-startup-error]')
+  const message = existing ?? document.createElement('p')
+  message.dataset.startupError = ''
+  message.setAttribute('role', 'alert')
+  message.textContent = 'Airchestra could not start. Check the console and try again.'
+  if (!existing) root.append(message)
+}
+
+export function installUnhandledRejectionHandler(root: HTMLElement): () => void {
+  const handler = (event: PromiseRejectionEvent) => {
+    event.preventDefault()
+    reportStartupError(root, event.reason)
+  }
+  window.addEventListener('unhandledrejection', handler)
+  return () => window.removeEventListener('unhandledrejection', handler)
+}
+
+export async function startAirchestraSafely(
+  root: HTMLElement,
+  dependencies: StartupDependencies = defaultDependencies,
+): Promise<void> {
+  try {
+    await startAirchestra(root, dependencies)
+  } catch (error) {
+    reportStartupError(root, error)
+  }
+}
+
 export async function startAirchestra(
   root: HTMLElement,
   dependencies: StartupDependencies = defaultDependencies,
@@ -163,5 +193,8 @@ export async function startAirchestra(
 
 if (typeof document !== 'undefined') {
   const root = document.querySelector<HTMLElement>('#app')
-  if (root) void startAirchestra(root)
+  if (root) {
+    installUnhandledRejectionHandler(root)
+    void startAirchestraSafely(root)
+  }
 }

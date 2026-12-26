@@ -289,7 +289,7 @@ export function snapToScale(pitch: number, key: Key, scale: Scale): Midi {
   let nearestDistance = Number.POSITIVE_INFINITY
 
   for (let midi = 0; midi <= 127; midi += 1) {
-    const relativePitchClass = ((midi - KEY_PITCH_CLASS[key]) % 12 + 12) % 12
+    const relativePitchClass = (((midi - KEY_PITCH_CLASS[key]) % 12) + 12) % 12
     if (!SCALE_INTERVALS[scale].includes(relativePitchClass)) continue
 
     const distance = Math.abs(pitch - midi)

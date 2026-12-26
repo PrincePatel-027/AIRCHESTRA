@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { InstrumentRack, Studio, Voice } from './contracts/api'
 import type { StartMode } from './contracts/types'
-import { startAirchestra } from './main'
+import { startAirchestra, startAirchestraSafely } from './main'
 import { mountUI as mountUIStub, showStart } from './ui'
 import uiSource from './ui/index.ts?raw'
 import { createVoice as createVoiceStub } from './voice'
@@ -60,9 +60,7 @@ function createHarness(mode: StartMode = 'keyboard') {
     makeStream(tracks),
   )
   const createVoice = vi.fn<StartupDependencies['createVoice']>(() => voice)
-  const mountUI = vi.fn<StartupDependencies['mountUI']>((root, deps) =>
-    mountUIStub(root, deps),
-  )
+  const mountUI = vi.fn<StartupDependencies['mountUI']>((root, deps) => mountUIStub(root, deps))
   const startVision = vi.fn<StartupDependencies['startVision']>(() => () => undefined)
   const createAudioContext = vi.fn<StartupDependencies['createAudioContext']>(() => ctx)
   const setToneContext = vi.fn<StartupDependencies['setToneContext']>()
@@ -183,6 +181,24 @@ describe('showStart', () => {
 })
 
 describe('startAirchestra media wiring', () => {
+  it('reports a rejected startup promise on the page and in the console', async () => {
+    const root = document.createElement('div')
+    const harness = createHarness('keyboard')
+    const error = new Error('sound failed')
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    harness.dependencies.startSound = vi.fn(async () => {
+      throw error
+    })
+
+    await startAirchestraSafely(root, harness.dependencies)
+
+    expect(consoleError).toHaveBeenCalledWith('Airchestra startup failed', error)
+    expect(root.querySelector('[data-startup-error]')?.textContent).toBe(
+      'Airchestra could not start. Check the console and try again.',
+    )
+    expect(harness.mountUI).not.toHaveBeenCalled()
+  })
+
   it('makes no media or audio call before a start choice', async () => {
     const root = document.createElement('div')
     const harness = createHarness()

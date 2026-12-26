@@ -1,8 +1,6 @@
 // L0 stub, replaced by L4
 import type { Voice } from '../contracts/api'
 
-const loadBasicPitch = () => import('@spotify/basic-pitch')
-
 export function createVoice(ctx: AudioContext, mic: MediaStream): Voice {
   void ctx
 
@@ -13,7 +11,7 @@ export function createVoice(ctx: AudioContext, mic: MediaStream): Voice {
       return 0
     },
     hum: async () => {
-      void loadBasicPitch
+      void import('@spotify/basic-pitch')
       return []
     },
     beatbox: async () => [],

@@ -3,29 +3,10 @@ export type LoopSeconds = number // seconds from loop start; only TrackNote and 
 export type Midi = number // 0-127
 export type Velocity = number // 0-1
 
-export type InstrumentId =
-  | 'tabla'
-  | 'drumkit'
-  | 'guitar'
-  | 'sitar'
-  | 'keys'
-  | 'theremin'
-  | 'vocal'
+export type InstrumentId = 'tabla' | 'drumkit' | 'guitar' | 'sitar' | 'keys' | 'theremin' | 'vocal'
 export type PlayableInstrumentId = Exclude<InstrumentId, 'vocal'> // 'vocal' is a track type: never in the picker or a layout
 
-export type Key =
-  | 'C'
-  | 'C#'
-  | 'D'
-  | 'D#'
-  | 'E'
-  | 'F'
-  | 'F#'
-  | 'G'
-  | 'G#'
-  | 'A'
-  | 'A#'
-  | 'B'
+export type Key = 'C' | 'C#' | 'D' | 'D#' | 'E' | 'F' | 'F#' | 'G' | 'G#' | 'A' | 'A#' | 'B'
 export type Scale = 'major' | 'minor' | 'bhairav' | 'yaman' | 'kafi' // intervals in docs/INSTRUMENTS.md
 
 export type NoteSource = 'gesture' | 'hum' | 'beatbox' | 'loop' | 'keyboard'
