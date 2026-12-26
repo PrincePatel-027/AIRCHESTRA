@@ -2,9 +2,10 @@
 import type { InstrumentRack } from '../contracts/api'
 import { INSTRUMENTS } from '../contracts/instruments'
 import type { InstrumentId, PlayableInstrumentId, SoundStatus } from '../contracts/types'
-import { loadInstrumentSet } from './loader'
-import { createVoiceTable, startAt } from './schedule'
+import { loadInstrumentSet, type SampleSet } from './loader'
+import { createVoiceTable, noteGain, startAt } from './schedule'
 import { toneContextFor, type ToneContext } from './tone-context'
+import { RELEASE_MS, createSampleVoice, pickSample, velocityCutoff } from './voices'
 
 // Lane parameters, TECH_SPEC 12.6 and 9.2 (start values, not shared constants).
 export const CONTROL_SMOOTH_S = 0.02
@@ -46,6 +47,8 @@ export async function buildRack(ctx: BaseAudioContext, options: RackOptions = {}
 
   // One promise per instrument: in flight or ready. A rejected one is evicted so a retry loads again.
   const loads = new Map<InstrumentId, Promise<void>>()
+  // Ready sets, kept until dispose; a later failure of another instrument never touches them.
+  const sets = new Map<InstrumentId, SampleSet>()
   const at = (time: number) => startAt(time, ctx.currentTime)
   const voices = createVoiceTable(() => ctx.currentTime)
 
@@ -54,7 +57,8 @@ export async function buildRack(ctx: BaseAudioContext, options: RackOptions = {}
     if (existing) return existing
     onStatus?.({ instrument: id, state: 'loading' })
     const pending = loadInstrumentSet(id, ctx).then(
-      () => {
+      (set) => {
+        sets.set(id, set)
         onStatus?.({ instrument: id, state: 'ready' })
       },
       (error: unknown) => {
@@ -81,11 +85,34 @@ export async function buildRack(ctx: BaseAudioContext, options: RackOptions = {}
       const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected')
       if (failed) throw failed.reason
     },
-    // shortcut: no voice is built yet (TASKS L2.4). The voice factory will start at startAt(e.time, now) with
-    // noteGain(e.velocity, e.gain) and voices.add() it; it must also drop ended voices from the table.
-    noteOn() {},
-    // shortcut: release fades over RELEASE_MS need the voices (TASKS L2.4).
-    noteOff() {},
+    noteOn(e) {
+      // shortcut: theremin (Tone Synth) and MAX_VOICES stealing are not built yet (TASKS L2.4); a note of an
+      // instrument that is not ready, or whose set has no file for the note, stays silent.
+      if (e.instrument === 'vocal') return
+      const set = sets.get(e.instrument)
+      const pick = set && pickSample(INSTRUMENTS[e.instrument], e.note, e.velocity)
+      const buffer = pick && set.get(pick.file)
+      const channel = channels.get(e.instrument)
+      if (!pick || !buffer || !channel) return
+      voices.add(
+        createSampleVoice(ctx, {
+          id: e.id,
+          instrument: e.instrument,
+          buffer,
+          start: at(e.time),
+          level: noteGain(e.velocity, e.gain),
+          cutoffHz: velocityCutoff(e.velocity),
+          cents: pick.cents,
+          bendable: pick.bendable,
+          releaseS: RELEASE_MS[e.instrument] / 1000,
+          destination: channel,
+          onEnded: () => voices.remove(e.id),
+        }),
+      )
+    },
+    noteOff(e) {
+      voices.release(e)
+    },
     cancel(e) {
       voices.cancel(e)
     },
@@ -110,6 +137,7 @@ export async function buildRack(ctx: BaseAudioContext, options: RackOptions = {}
       output.disconnect()
       channels.clear()
       loads.clear()
+      sets.clear()
       voices.clear()
     },
   }

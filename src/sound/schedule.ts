@@ -1,6 +1,6 @@
 // Scheduling, cancel and bend for sounding voices (TASKS L2.3, TECH_SPEC 9.2). Pure planning plus a voice table.
 import { GHOST_FADE_MS } from '../contracts/constants'
-import type { InstrumentId, NoteCancel, PitchBend, Seconds } from '../contracts/types'
+import type { InstrumentId, NoteCancel, NoteOff, PitchBend, Seconds } from '../contracts/types'
 
 // Lane parameters, TECH_SPEC 12.6 (start values, not shared constants).
 export const VEL_GAIN_FLOOR = 0.1
@@ -31,7 +31,7 @@ export function planCancel(start: Seconds, cancelTime: Seconds, now: Seconds): C
   return { kind: 'fade', from: at, to: at + GHOST_FADE_MS / 1000 }
 }
 
-/** What the table needs from a voice; L2.4 builds these on native nodes. */
+/** What the table needs from a voice; voices.ts builds these on native nodes. */
 export interface ScheduledVoice {
   readonly id: string
   readonly instrument: InstrumentId
@@ -42,13 +42,21 @@ export interface ScheduledVoice {
   readonly gain: AudioParam
   /** Cents; absent for a voice that cannot bend (one-shot pads). */
   readonly detune?: AudioParam
+  /** Cents the voice is already detuned by to reach its note (sampler voices); a bend adds to it. Absent = 0. */
+  readonly cents?: number
+  /** Fade length on note:off (RELEASE_MS of the instrument), in seconds. */
+  readonly releaseS: Seconds
   stop(when: Seconds): void
 }
 
 export interface VoiceTable {
   add(voice: ScheduledVoice): void
   cancel(e: NoteCancel): void
+  /** note:off: fade over the voice's releaseS from e.time (clamped, never before its start), then stop. */
+  release(e: NoteOff): void
   bend(e: PitchBend): void
+  /** The voice ended on its own (source onended): forget it. */
+  remove(id: string): void
   clear(): void
   readonly size: number
 }
@@ -57,7 +65,19 @@ export function createVoiceTable(now: () => Seconds): VoiceTable {
   const voices = new Map<string, ScheduledVoice>()
 
   function bendOne(voice: ScheduledVoice, e: PitchBend) {
-    voice.detune?.setTargetAtTime(100 * e.semitones, startAt(e.time, now()), BEND_SMOOTH_S)
+    voice.detune?.setTargetAtTime(
+      (voice.cents ?? 0) + 100 * e.semitones,
+      startAt(e.time, now()),
+      BEND_SMOOTH_S,
+    )
+  }
+
+  // Hold the level first, so the ramp starts where the voice is (no click), then ramp to 0 and stop after it.
+  function fadeOut(voice: ScheduledVoice, from: Seconds, to: Seconds) {
+    voice.gain.cancelScheduledValues(from)
+    voice.gain.setValueAtTime(voice.level, from)
+    voice.gain.linearRampToValueAtTime(0, to)
+    voice.stop(to)
   }
 
   return {
@@ -73,10 +93,14 @@ export function createVoiceTable(now: () => Seconds): VoiceTable {
         voice.stop(plan.stopAt)
         return
       }
-      voice.gain.cancelScheduledValues(plan.from)
-      voice.gain.setValueAtTime(voice.level, plan.from)
-      voice.gain.linearRampToValueAtTime(0, plan.to)
-      voice.stop(plan.to)
+      fadeOut(voice, plan.from, plan.to)
+    },
+    release(e) {
+      const voice = voices.get(e.id)
+      if (!voice) return
+      voices.delete(e.id)
+      const from = Math.max(startAt(e.time, now()), voice.start)
+      fadeOut(voice, from, from + voice.releaseS)
     },
     bend(e) {
       if (e.noteId !== undefined) {
@@ -85,6 +109,9 @@ export function createVoiceTable(now: () => Seconds): VoiceTable {
         return
       }
       for (const voice of voices.values()) if (voice.instrument === e.instrument) bendOne(voice, e)
+    },
+    remove(id) {
+      voices.delete(id)
     },
     clear() {
       voices.clear()

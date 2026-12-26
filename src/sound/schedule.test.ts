@@ -33,6 +33,7 @@ function fakeVoice(id: string, start: number, instrument: InstrumentId = 'sitar'
     level,
     gain: gain as unknown as AudioParam,
     detune: detune as unknown as AudioParam,
+    releaseS: 0.03,
     stop: vi.fn<(when: number) => void>(),
   } satisfies ScheduledVoice
   return { voice, gain, detune }
@@ -167,6 +168,52 @@ describe('voice table', () => {
     expect(s1.detune.setTargetAtTime).toHaveBeenCalledWith(-200, 2, BEND_SMOOTH_S)
     expect(s2.detune.setTargetAtTime).toHaveBeenCalledWith(-200, 2, BEND_SMOOTH_S)
     expect(g.detune.setTargetAtTime).not.toHaveBeenCalled()
+  })
+
+  it('a bend adds to the cents the voice is already detuned by to reach its note', () => {
+    const { voices } = table(0)
+    const a = fakeVoice('a', 1, 'keys')
+    voices.add({ ...a.voice, cents: -200 })
+    voices.bend({ instrument: 'keys', noteId: 'a', semitones: 0.5, time: 2 })
+    expect(a.detune.setTargetAtTime).toHaveBeenCalledWith(-150, 2, BEND_SMOOTH_S)
+  })
+
+  it('release holds the level, ramps to 0 over releaseS from e.time and stops after it; once only', () => {
+    const { voices } = table(1)
+    const { voice, gain } = fakeVoice('n1', 1, 'keys', 0.6)
+    voices.add(voice)
+    voices.release({ id: 'n1', time: 2 })
+    voices.release({ id: 'n1', time: 2 })
+    expect(gain.setValueAtTime).toHaveBeenCalledWith(0.6, 2)
+    expect(gain.linearRampToValueAtTime).toHaveBeenCalledWith(0, 2 + 0.03)
+    expect(voice.stop).toHaveBeenCalledTimes(1)
+    expect(voice.stop).toHaveBeenCalledWith(2 + 0.03)
+    expect(voices.size).toBe(0)
+  })
+
+  it('release before the voice starts begins at its start; a past release begins now', () => {
+    const early = table(0)
+    const a = fakeVoice('a', 2)
+    early.voices.add(a.voice)
+    early.voices.release({ id: 'a', time: 1 })
+    expect(a.gain.linearRampToValueAtTime).toHaveBeenCalledWith(0, 2 + 0.03)
+
+    const late = table(3)
+    const b = fakeVoice('b', 1)
+    late.voices.add(b.voice)
+    late.voices.release({ id: 'b', time: 2 })
+    expect(b.gain.linearRampToValueAtTime).toHaveBeenCalledWith(0, 3 + 0.03)
+  })
+
+  it('remove forgets an ended voice; release of an unknown id is a no-op', () => {
+    const { voices } = table(0)
+    const { voice } = fakeVoice('n1', 1)
+    voices.add(voice)
+    voices.remove('n1')
+    voices.release({ id: 'n1', time: 2 })
+    voices.cancel({ id: 'n1', time: 2 })
+    expect(voice.stop).not.toHaveBeenCalled()
+    expect(voices.size).toBe(0)
   })
 
   it('a voice without detune ignores bends', () => {
