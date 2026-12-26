@@ -55,20 +55,50 @@ export function startVisionTracker(options: VisionTrackerOptions): () => void {
   let timeSource: TimeSource | null = null
   let lastTimestampMs = Number.NEGATIVE_INFINITY
   let statsStartedAt = now()
+  let callbackFrames = 0
+  let skippedFrames = 0
   let processedFrames = 0
   let totalTrackingMs = 0
+
+  const emitStatsIfReady = (callbackNow: number) => {
+    if (timeSource === null) return
+    const statsElapsedMs = callbackNow - statsStartedAt
+    if (statsElapsedMs < 1_000) return
+
+    const visibleProcessedFrames = callbackFrames - skippedFrames
+    options.emitVisionStats({
+      fps: (visibleProcessedFrames * 1_000) / statsElapsedMs,
+      trackMs: processedFrames === 0 ? 0 : totalTrackingMs / processedFrames,
+      timeSource,
+      predict,
+    })
+    statsStartedAt = callbackNow
+    callbackFrames = 0
+    skippedFrames = 0
+    processedFrames = 0
+    totalTrackingMs = 0
+  }
 
   const onFrame: VideoFrameRequestCallback = (callbackNow, metadata) => {
     if (stopped) return
     callbackId = options.video.requestVideoFrameCallback(onFrame)
+    callbackFrames += 1
 
     timeSource ??= metadata.captureTime !== undefined ? 'captureTime' : 'presentationTime'
     const rawTimestamp =
       timeSource === 'captureTime' ? metadata.captureTime : metadata.presentationTime
-    if (rawTimestamp === undefined) return
+    if (rawTimestamp === undefined) {
+      skippedFrames += 1
+      emitStatsIfReady(callbackNow)
+      return
+    }
 
     const timestampMs = rawTimestamp - FRAME_LAG_MS[timeSource]
-    if (timestampMs <= lastTimestampMs) return
+    if (timestampMs <= lastTimestampMs) {
+      skippedFrames += 1
+      emitStatsIfReady(callbackNow)
+      return
+    }
     lastTimestampMs = timestampMs
 
     const trackingStartedAt = now()
@@ -79,19 +109,7 @@ export function startVisionTracker(options: VisionTrackerOptions): () => void {
     const frame = toHandFrame(result, perfToAudio(options.ctx, timestampMs), timeSource)
     options.emitHandFrame(frame)
     options.onRecordedFrame?.(frame, metadata)
-
-    const statsElapsedMs = callbackNow - statsStartedAt
-    if (statsElapsedMs >= 1_000) {
-      options.emitVisionStats({
-        fps: (processedFrames * 1_000) / statsElapsedMs,
-        trackMs: totalTrackingMs / processedFrames,
-        timeSource,
-        predict,
-      })
-      statsStartedAt = callbackNow
-      processedFrames = 0
-      totalTrackingMs = 0
-    }
+    emitStatsIfReady(callbackNow)
   }
 
   callbackId = options.video.requestVideoFrameCallback(onFrame)

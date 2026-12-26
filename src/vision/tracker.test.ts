@@ -138,6 +138,33 @@ describe('startVisionTracker', () => {
     stop()
   })
 
+  it('skips a later frame missing the chosen source and exposes the skip through processed FPS', () => {
+    const fakeVideo = new FakeVideoFrames()
+    const fakeLandmarker = landmarker()
+    const stats: VisionStats[] = []
+    let clock = 0
+    const stop = startVisionTracker({
+      video: fakeVideo as unknown as HTMLVideoElement,
+      ctx: audioContext(),
+      landmarker: fakeLandmarker,
+      emitHandFrame: () => undefined,
+      emitVisionStats: (value) => stats.push(value),
+      now: () => clock++,
+    })
+
+    fakeVideo.fire(100, metadata(1_200, { captureTime: 1_150 }))
+    fakeVideo.fire(1_100, metadata(1_300))
+
+    expect(fakeLandmarker.detectForVideo).toHaveBeenCalledTimes(1)
+    expect(stats).toHaveLength(1)
+    expect(stats[0].timeSource).toBe('captureTime')
+    expect(stats[0].fps).toBeCloseTo(1_000 / 1_100, 10)
+    expect(Number.isFinite(stats[0].fps)).toBe(true)
+    expect(Number.isFinite(stats[0].trackMs)).toBe(true)
+
+    stop()
+  })
+
   it('emits contracted vision stats once a one-second frame window closes', () => {
     const fakeVideo = new FakeVideoFrames()
     const fakeLandmarker = landmarker()
