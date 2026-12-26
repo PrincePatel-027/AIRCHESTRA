@@ -4,6 +4,7 @@ import { INSTRUMENTS } from '../contracts/instruments'
 import type { InstrumentId, PlayableInstrumentId, SoundStatus } from '../contracts/types'
 import { loadInstrumentSet, type SampleSet } from './loader'
 import { createVoiceTable, noteGain, startAt } from './schedule'
+import { createTheremin, type Theremin } from './theremin'
 import { toneContextFor, type ToneContext } from './tone-context'
 import { RELEASE_MS, createSampleVoice, pickSample, velocityCutoff } from './voices'
 
@@ -51,6 +52,9 @@ export async function buildRack(ctx: BaseAudioContext, options: RackOptions = {}
   const sets = new Map<InstrumentId, SampleSet>()
   const at = (time: number) => startAt(time, ctx.currentTime)
   const voices = createVoiceTable(() => ctx.currentTime)
+  // Built on the first theremin note, so a rack that never plays it builds no Tone node.
+  let theremin: Theremin | null = null
+  let thereminId: string | null = null
 
   function loadOne(id: InstrumentId): Promise<void> {
     const existing = loads.get(id)
@@ -86,10 +90,21 @@ export async function buildRack(ctx: BaseAudioContext, options: RackOptions = {}
       if (failed) throw failed.reason
     },
     noteOn(e) {
-      // shortcut: theremin (Tone Synth) and MAX_VOICES stealing are not built yet (TASKS L2.4); a note of an
-      // instrument that is not ready, or whose set has no file for the note, stays silent.
+      // shortcut: MAX_VOICES stealing is not built yet (TECH_SPEC 9.2); a note of an instrument that is not
+      // ready, or whose set has no file for the note, stays silent.
       if (e.instrument === 'vocal') return
       const set = sets.get(e.instrument)
+      if (e.instrument === 'theremin') {
+        const channel = channels.get('theremin')
+        if (!set || !channel) return
+        theremin ??= createTheremin(ctx, tone, channel)
+        // Monophonic: the new note takes the synth over (and glides to it); the old one leaves the table so
+        // its later note:off cannot release the new note.
+        if (thereminId !== null) voices.remove(thereminId)
+        thereminId = e.id
+        voices.add(theremin.play(e, at(e.time), noteGain(e.velocity, e.gain)))
+        return
+      }
       const pick = set && pickSample(INSTRUMENTS[e.instrument], e.note, e.velocity)
       const buffer = pick && set.get(pick.file)
       const channel = channels.get(e.instrument)
@@ -135,6 +150,8 @@ export async function buildRack(ctx: BaseAudioContext, options: RackOptions = {}
       master.disconnect()
       limiter.disconnect()
       output.disconnect()
+      theremin?.dispose()
+      theremin = null
       channels.clear()
       loads.clear()
       sets.clear()

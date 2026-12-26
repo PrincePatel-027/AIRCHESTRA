@@ -44,6 +44,8 @@ export interface ScheduledVoice {
   readonly detune?: AudioParam
   /** Cents the voice is already detuned by to reach its note (sampler voices); a bend adds to it. Absent = 0. */
   readonly cents?: number
+  /** A voice that bends by its own means (the theremin's portamento glide) instead of `detune`. */
+  readonly bendTo?: (semitones: number, time: Seconds) => void
   /** Fade length on note:off (RELEASE_MS of the instrument), in seconds. */
   readonly releaseS: Seconds
   stop(when: Seconds): void
@@ -65,11 +67,9 @@ export function createVoiceTable(now: () => Seconds): VoiceTable {
   const voices = new Map<string, ScheduledVoice>()
 
   function bendOne(voice: ScheduledVoice, e: PitchBend) {
-    voice.detune?.setTargetAtTime(
-      (voice.cents ?? 0) + 100 * e.semitones,
-      startAt(e.time, now()),
-      BEND_SMOOTH_S,
-    )
+    const at = startAt(e.time, now())
+    if (voice.bendTo) return voice.bendTo(e.semitones, at)
+    voice.detune?.setTargetAtTime((voice.cents ?? 0) + 100 * e.semitones, at, BEND_SMOOTH_S)
   }
 
   // Hold the level first, so the ramp starts where the voice is (no click), then ramp to 0 and stop after it.
