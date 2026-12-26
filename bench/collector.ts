@@ -74,9 +74,9 @@ export function modeFromSearch(search: string): BenchMode {
     : 'predict-on';
 }
 
-/** Entry point for `?bench` (TECH_SPEC A9.6). Not called from anywhere yet: wiring it in src/main.ts is Prince's
- *  change (L7 may not edit that file). Returns a function that stops collecting and downloads the CSV. */
-export function startBench(
+/** Starts collecting for `?bench` (TECH_SPEC A9.6). bench/index.ts wraps it in the contracted startBench(ctx).
+ *  Returns a function that stops collecting and downloads the CSV. */
+export function startCapture(
   ctx: BaseAudioContext & { outputLatency?: number },
   mode?: BenchMode,
 ): () => void {
