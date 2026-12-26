@@ -19,7 +19,7 @@ Ship order: tabla, drumkit and keys work end to end by day 10; guitar, sitar and
 - **Left-handed mirror**: `Project.mirrorHands` and `TransportState.mirrorHands` (CONTRACTS `types.ts`), a project setting that is off by default (`DEFAULT_MIRROR_HANDS`). When it is on, every instrument whose `lineHand` is `'Left'` or `'Right'` — guitar, sitar and theremin, the two-handed ones — is read through `mirrorInstrument(def)`:
   - `lineHand` swaps (`'Right'` becomes `'Left'`, `'Left'` becomes `'Right'`), so the other hand reads the rects by definition;
   - every `Line` and every `Rect` mirrors in `x` only: `x0' = 1 - x1`, `x1' = 1 - x0`, with `y`, `y0` and `y1` unchanged;
-  - `id`, `label`, `note`, `degree`, `chordTone`, `points`, `samples` and `velocityLayers` are unchanged, so no note number, voicing or sample depends on the flag.
+  - `id`, `label`, `note`, `degree`, `chordTone`, `points`, `extraNotes`, `samples` and `velocityLayers` are unchanged, so no note number, voicing or sample depends on the flag.
   An instrument with `lineHand: 'any'` (tabla, drumkit, keys) is returned unchanged: either hand already plays it, and mirroring would only move its pads. The flag changes nothing about `x` within a mirrored range, so `[x0, x1)` stays half-open after the swap. L1 resolves hits from `mirrorInstrument(def)` and L6 draws the overlay from the same call, so the lines the user sees and the lines that fire are always one object.
 - Prediction (L1 `predictor.ts`) applies to every crossing above. The theremin has no crossings, no prediction and no `hit:log`.
 
@@ -54,6 +54,7 @@ export interface InstrumentDef {
   lineHand: 'any' | 'Left' | 'Right'; // which hand plays the lines
   lines: readonly Line[];
   rects: readonly Rect[];
+  extraNotes?: { id: string; label: string; note: number }[]; // fixed notes without playable geometry (tabla dha)
   samples: readonly string[];         // file names under public/samples/<id>/
   velocityLayers: readonly number[];  // layer = 1 + number of thresholds <= velocity; [] = one layer
 }
@@ -107,7 +108,7 @@ Bhairav, yaman and kafi are used as their seven-note sets (the thaat of the same
 | `na` | na | 60 | 0.79 | 0.94 | 0.70 |
 
 - Stroke numbers: na 60, tin 61, ta 62, ge 63, ke 64, dha 65. These are Airchestra's own numbers; there is no standard MIDI map for tabla bols.
-- dha: by gesture, dha is na and ge struck together, and L1 emits the two notes as they land, which is how dha sounds. Note 65 and its sample serve the keyboard fallback, beatbox (kick) and loops.
+- dha: by gesture, dha is na and ge struck together, and L1 emits the two notes as they land, which is how dha sounds. Note 65 and its sample serve the keyboard fallback, beatbox (kick) and loops. `extraNotes` contains `[{ id: 'dha', label: 'dha', note: 65 }]`; L2 maps it by `id` to `dha_v1.wav` / `dha_v2.wav` exactly like a pad, and L6 uses it for the keyboard fallback.
 - Samples, `public/samples/tabla/`: `na_v1.wav na_v2.wav tin_v1.wav tin_v2.wav ta_v1.wav ta_v2.wav ge_v1.wav ge_v2.wav ke_v1.wav ke_v2.wav dha_v1.wav dha_v2.wav`
 - Velocity layers: `[0.5]` (2 layers).
 
@@ -133,7 +134,7 @@ Bhairav, yaman and kafi are used as their seven-note sets (the thaat of the same
 ### 4.3 keys — strike — day 10
 
 - Points: 8. Any hand; one note per hand at a time: a new keys hit sends `note:off` for that hand's previous keys note, at the new note's `time`.
-- Fifteen pads across one line, scale degrees 0-14 (two octaves plus the top tonic) of the project key and scale. Pad `k` (0-14): `id` `k<k>`, `degree` k, `x0 = 0.04 + k * 0.92 / 15`, `x1 = x0 + 0.92 / 15`, `y = 0.70`. It sounds `degreeToMidi(key, scale, k)`; the overlay labels it with that note's name.
+- Fifteen pads across one line, scale degrees 0-14 (two octaves plus the top tonic) of the project key and scale. Pad `k` (0-14): `id` `k<k>`, `label` `k<k>`, `degree` k, `x0 = 0.04 + k * 0.92 / 15`, `x1 = x0 + 0.92 / 15`, `y = 0.70`. It sounds `degreeToMidi(key, scale, k)`; the overlay labels it with that note's name.
 - Range over every key and scale: 60 (C, degree 0) to 95 (B, degree 14).
 - Samples, `public/samples/keys/`: every 3 semitones from 48 to 96 (17 notes), 2 layers: `048_v1.wav 048_v2.wav 051_v1.wav 051_v2.wav ... 096_v1.wav 096_v2.wav` (34 files). Notes 48-59 cover hum results placed on a keys track. The sample voice fills the notes in between by repitching the nearest file (TASKS L2.4).
 - Velocity layers: `[0.5]` (2 layers).
@@ -169,9 +170,9 @@ Bhairav, yaman and kafi are used as their seven-note sets (the thaat of the same
 
 ### 4.5 sitar — pluck — day 16
 
-- The left hand's point 8 on the fretboard picks the pitch; the right hand's point 8 plucks by crossing the pluck line in either direction. With the left-handed mirror on (§1), the right hand holds the mirrored fretboard and the left hand plucks; fret position `p` is counted from the mirrored rect's own `x0`, so position 0 stays the lowest pitch.
-- Fretboard rect `fret`: `x0` 0.06, `x1` 0.56, `y0` 0.30, `y1` 0.50, split into 15 equal positions along `x`. Position `p` (0-14) sounds `degreeToMidi(key, scale, p - 7)`, tonic of octave 3 up to tonic of octave 5. With the left fingertip outside the fretboard, a pluck plays the open string, degree -7.
-- Pluck line `pluck`: `x0` 0.62, `x1` 0.94, `y` 0.60.
+- The left hand's point 8 on the fretboard picks the pitch; the right hand's point 8 plucks by crossing the pluck line in either direction. With the left-handed mirror on (§1), the right hand holds the mirrored fretboard and the left hand plucks. Without mirroring, fret position `p` is counted from the rect's `x0` toward `x1`; when mirrored, it is counted from the rect's `x1` toward `x0`, so position 0 stays the lowest pitch and a mirrored replay gives the same notes (TASKS L1.10).
+- Fretboard rect `fret`, label `fret`: `x0` 0.06, `x1` 0.56, `y0` 0.30, `y1` 0.50, split into 15 equal positions along `x`. Position `p` (0-14) sounds `degreeToMidi(key, scale, p - 7)`, tonic of octave 3 up to tonic of octave 5. With the left fingertip outside the fretboard, a pluck plays the open string, degree -7.
+- Pluck line `pluck`, label `pluck`: `x0` 0.62, `x1` 0.94, `y` 0.60.
 - Monophonic: a new pluck sends `note:off` for the note still sounding.
 - Meend: while a plucked note sounds, the left fingertip moving along the fretboard bends it. The fingertip's continuous pitch is the MIDI value interpolated linearly between the two nearest position centres; `note:bend` carries `semitones` = that pitch minus the plucked note, with the note's `id`, at most once per frame. The bend is not snapped to the scale.
 - Range over every key and scale: 48 to 83.
@@ -180,8 +181,8 @@ Bhairav, yaman and kafi are used as their seven-note sets (the thaat of the same
 
 ### 4.6 theremin — continuous — day 16
 
-- The right hand's point 8 sets pitch; the left hand's point 8 sets volume. No prediction, no `hit:log`. With the left-handed mirror on (§1), the left hand sets pitch in the mirrored `pitch` rect and the right hand sets volume; both formulas read `y` only, so neither changes.
-- Rects: `pitch` `x0` 0.50, `x1` 0.96, `y0` 0.10, `y1` 0.90 (right hand); `volume` `x0` 0.04, `x1` 0.50, `y0` 0.10, `y1` 0.90 (left hand).
+- `lineHand: 'Right'` (the pitch hand). The right hand's point 8 sets pitch; the left hand's point 8 sets volume. No prediction, no `hit:log`. With the left-handed mirror on (§1), the left hand sets pitch in the mirrored `pitch` rect and the right hand sets volume; both formulas read `y` only, so neither changes.
+- Rects: `pitch`, label `pitch`, `x0` 0.50, `x1` 0.96, `y0` 0.10, `y1` 0.90 (right hand); `volume`, label `volume`, `x0` 0.04, `x1` 0.50, `y0` 0.10, `y1` 0.90 (left hand).
 - Base note = `degreeToMidi(key, scale, 0)`. Target pitch = `base - 12 + 24 * (0.90 - y) / 0.80`, clamped to `base - 12 .. base + 12` and not snapped.
 - When the right fingertip enters `pitch`: `note:on` for the base note at velocity 0.8. Each frame after that: `note:bend` with `semitones = target - base` and the note's id. `note:off` when the fingertip leaves `pitch` or the hand is lost for 100 ms.
 - Volume: each frame the left fingertip is inside `volume`, a `control` event with `param: 'volume'` and `value = clamp((0.90 - y) / 0.80, 0, 1)`; otherwise the volume holds its last value, starting at 0.8. Volume is live-only and is not recorded into loops.
