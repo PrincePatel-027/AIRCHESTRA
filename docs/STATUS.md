@@ -1,11 +1,13 @@
 # Airchestra — Development status
 
 **Maintainer:** Prince (L0 / technical lead)  
-**Snapshot:** 2026-12-26 — L0.1–L0.6 implemented on [Draft PR #1](https://github.com/PrincePatel-027/AIRCHESTRA/pull/1); not merged
+**Snapshot:** 2026-12-26 23:34 IST — L0 merged via [PR #1](https://github.com/PrincePatel-027/AIRCHESTRA/pull/1); merge commit `4a7f6ef` is the contract freeze
 
 **Day 1:** 2026-12-25 — Prince and Vraj
 
-**Source baseline:** repository `main` at `a5073a5`; `l0-foundation` is at `eb444af`. Vraj's [Day 2 review](https://github.com/PrincePatel-027/AIRCHESTRA/pull/1#issuecomment-8095526531) records `verdict: pass` at that SHA. Prince's [T-L0-04 Brave check](https://github.com/PrincePatel-027/AIRCHESTRA/pull/1#issuecomment-8073634879) passed on the same SHA; Chrome and the second-prompt refusal check remain open.
+**Source baseline:** repository `main` at `4a7f6ef` (L0 merge commit, contract freeze). Vraj's [Day 2 review](https://github.com/PrincePatel-027/AIRCHESTRA/pull/1#issuecomment-8095526531) records `verdict: pass` at `eb444af`; the S1–S4 findings from that review were fixed in `ecbe667`. Prince's [T-L0-04 Brave check](https://github.com/PrincePatel-027/AIRCHESTRA/pull/1#issuecomment-8073634879) passed at `eb444af`; Chrome and the second-prompt refusal check remain open.
+
+**Branch protection:** `main` is protected — changes land only through a pull request with the required status check passing. Open lane PRs now target `main`: [#2](https://github.com/PrincePatel-027/AIRCHESTRA/pull/2) (L1), [#3](https://github.com/PrincePatel-027/AIRCHESTRA/pull/3) (L2), [#4](https://github.com/PrincePatel-027/AIRCHESTRA/pull/4) (L7).
 
 This page answers "where are we now?" It is a navigation snapshot, not a second backlog or a new release gate. The maintainer updates it after each accepted handoff or integration checkpoint. Agents report changes through their issue and PR; they do not independently edit this shared page.
 
@@ -35,16 +37,16 @@ No instructions, values, scope or acceptance criteria are redefined in this file
 
 | Lane | Existing branch name | State | Next action / dependency |
 |---|---|---|---|
-| L0 | `l0-foundation` | L0.1–L0.6 implemented on [Draft PR #1](https://github.com/PrincePatel-027/AIRCHESTRA/pull/1); Vraj Day 2 verdict pass at `eb444af`; Brave T-L0-04 passed | Apply review should-fixes, complete remaining manual evidence and merge only after final verification |
-| L1 | `l1-vision` | Waiting | L0 green/frozen; first tracker/recorder PR and day-4 spike |
-| L2 | `l2-sound` | Waiting | L0 green/frozen; follow SAMPLES and INSTRUMENTS |
-| L3 | `l3-studio` | Waiting | L0 green/frozen; implement against rack/typed contracts |
-| L4 | `l4-voice` | Waiting | L0 green/frozen; day-4 voice fixtures collected by Prince |
-| L5 | `l5-server` | Waiting / optional | L0; optional work follows PLAN cut order |
+| L0 | `l0-foundation` | Merged via [PR #1](https://github.com/PrincePatel-027/AIRCHESTRA/pull/1) on 2026-12-26 23:34 IST; merge commit `4a7f6ef` = contract freeze. Vraj Day 2 verdict pass at `eb444af`; S1–S4 fixed in `ecbe667`; Brave T-L0-04 passed at `eb444af` | Contracts frozen: changes only via the contract-change procedure. Chrome and second-prompt refusal evidence still open |
+| L1 | `l1-vision` | PR open: [#2](https://github.com/PrincePatel-027/AIRCHESTRA/pull/2) → `main` | Review and merge; day-4 spike |
+| L2 | `l2-sound` | PR open: [#3](https://github.com/PrincePatel-027/AIRCHESTRA/pull/3) → `main` | Review and merge; follow SAMPLES and INSTRUMENTS |
+| L3 | `l3-studio` | Waiting | L0 frozen; implement against rack/typed contracts |
+| L4 | `l4-voice` | Waiting | L0 frozen; day-4 voice fixtures collected by Prince |
+| L5 | `l5-server` | Waiting / optional | L0 frozen; optional work follows PLAN cut order |
 | L6 | `l6-ui` | Waiting | L0 frozen; design documents approved before visual implementation |
-| L7 | `l7-bench` | Waiting | L0; report skeleton and method; no L7 work is on the L1–L6 critical path |
+| L7 | `l7-bench` | PR open: [#4](https://github.com/PrincePatel-027/AIRCHESTRA/pull/4) → `main` | Review and merge; no L7 work is on the L1–L6 critical path |
 
-Next integration milestone: L0 handoff. Prince owns L0/L1/L3/L4/L5; Vraj owns L2/L6/L7 with Prince backup on L7. Day 1 began on 2026-12-25 with Prince and Vraj under the 30-day schedule, one hour/day each. Follow the authoritative checkpoint table in [TASKS.md](TASKS.md#integration-checkpoints-prince), not relative deadlines entered here.
+Next integration milestone: merge of the open lane PRs #2, #3 and #4 into frozen `main`. Prince owns L0/L1/L3/L4/L5; Vraj owns L2/L6/L7 with Prince backup on L7. Day 1 began on 2026-12-25 with Prince and Vraj under the 30-day schedule, one hour/day each. Follow the authoritative checkpoint table in [TASKS.md](TASKS.md#integration-checkpoints-prince), not relative deadlines entered here.
 
 ## Issue and PR operating procedure
 
