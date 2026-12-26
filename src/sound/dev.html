@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Airchestra L2 sound dev page</title>
+    <style>
+      body {
+        font:
+          14px/1.5 system-ui,
+          sans-serif;
+        margin: 1.5rem;
+        max-width: 56rem;
+      }
+      button {
+        margin: 0 0.5rem 0.5rem 0;
+      }
+      table {
+        border-collapse: collapse;
+        margin: 0.5rem 0;
+      }
+      td,
+      th {
+        border: 1px solid #999;
+        padding: 0.2rem 0.5rem;
+        text-align: left;
+      }
+      .current {
+        font-weight: bold;
+        background: #ffd;
+      }
+      #log {
+        height: 14rem;
+        overflow: auto;
+        background: #f4f4f4;
+        padding: 0.5rem;
+        font:
+          12px/1.4 ui-monospace,
+          monospace;
+        white-space: pre-wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>L2 sound dev page</h1>
+    <p>
+      Standalone page (TASKS L2 done-when). <b>Start audio</b> builds the live rack with
+      <code>startSound</code> and loads all six instruments. Keys <b>1</b>-<b>6</b> pick the
+      instrument; the letter keys shown below play it (hold for a sustained note). Hold
+      <b>Shift</b> for a soft hit. <b>Arrow up/down</b> bend the sounding sitar or theremin note.
+    </p>
+    <button id="start">Start audio</button>
+    <button id="offline" disabled>Offline render (two bars)</button>
+    <button id="retry" disabled>Retry failed instruments</button>
+    <label
+      >Hard velocity <input id="velocity" type="range" min="0" max="1" step="0.05" value="0.9"
+    /></label>
+    <label>Volume <input id="volume" type="range" min="0" max="1" step="0.05" value="1" /></label>
+    <table>
+      <thead>
+        <tr>
+          <th>Key</th>
+          <th>Instrument</th>
+          <th>Status</th>
+          <th>Letter keys</th>
+        </tr>
+      </thead>
+      <tbody id="instruments"></tbody>
+    </table>
+    <div id="log" aria-live="polite"></div>
+    <script type="module" src="./dev.ts"></script>
+  </body>
+</html>

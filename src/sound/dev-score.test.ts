@@ -1,0 +1,90 @@
+// The dev page's pure parts: key map, two-bar score and the offline cancel check (TASKS L2 done-when).
+import { describe, expect, it } from 'vitest'
+import { GHOST_FADE_MS } from '../contracts/constants'
+import {
+  CANCEL_CHECK,
+  DEV_INSTRUMENTS,
+  LETTERS,
+  analyseCancel,
+  devNotes,
+  twoBarScore,
+} from './dev-score'
+
+describe('devNotes', () => {
+  it('maps the exact fixed notes of tabla and drumkit, and the scale degrees of the pitched sets', () => {
+    expect(devNotes('tabla')).toEqual([63, 64, 62, 61, 60, 65])
+    expect(devNotes('drumkit')).toEqual([49, 46, 42, 38, 36, 48, 45, 43])
+    expect(devNotes('keys')).toEqual([60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79, 81, 83, 84])
+    expect(devNotes('sitar')[0]).toBe(48)
+    expect(devNotes('sitar').at(-1)).toBe(72)
+    expect(devNotes('theremin')).toEqual([60])
+  })
+
+  it('every instrument fits on the letter keys', () => {
+    for (const id of DEV_INSTRUMENTS)
+      expect(devNotes(id).length).toBeLessThanOrEqual(LETTERS.length)
+  })
+})
+
+describe('twoBarScore', () => {
+  it('plays all six instruments inside two bars, every note ending before the end', () => {
+    const { notes, end } = twoBarScore(96, 0.1)
+    expect(end).toBeCloseTo(0.1 + 8 * 0.625)
+    expect(new Set(notes.map((n) => n.instrument))).toEqual(new Set(DEV_INSTRUMENTS))
+    for (const n of notes) {
+      expect(n.time).toBeGreaterThanOrEqual(0.1)
+      expect(n.time + n.duration).toBeLessThanOrEqual(end + 1e-9)
+      for (const b of n.bends ?? []) expect(b.at).toBeLessThan(n.duration)
+    }
+  })
+
+  it('mixes soft and hard hits', () => {
+    const v = twoBarScore(96).notes.map((n) => n.velocity)
+    expect(Math.min(...v)).toBeLessThan(0.35)
+    expect(Math.max(...v)).toBeGreaterThanOrEqual(0.7)
+  })
+})
+
+describe('analyseCancel', () => {
+  const rate = 48000
+  /** A 37 Hz sine (not at a zero crossing at the cancel) from the faded note's start, faded over GHOST_FADE_MS
+   *  from its cancel, or cut there. */
+  function signal(opts: { silentSounds?: boolean; cut?: boolean; lag?: number } = {}) {
+    const x = new Float32Array(CANCEL_CHECK.length * rate)
+    const { silent, faded } = CANCEL_CHECK
+    const fade = GHOST_FADE_MS / 1000
+    for (let i = 0; i < x.length; i++) {
+      const t = i / rate - (opts.lag ?? 0)
+      const s = Math.sin(2 * Math.PI * 37 * t) * 0.5
+      if (opts.silentSounds && t >= silent.time && t < silent.time + 0.1) x[i] = s
+      if (t < faded.time || t >= faded.cancel + fade) continue
+      const g = t < faded.cancel ? 1 : opts.cut ? 0 : 1 - (t - faded.cancel) / fade
+      x[i] += s * g
+    }
+    return x
+  }
+
+  it('a clean render: nothing at the start-cancelled note, silence after the fade, no step larger than the note', () => {
+    const c = analyseCancel(signal(), rate)
+    expect(c.silentPeak).toBe(0)
+    expect(c.sounded).toBe(true)
+    expect(c.afterFadePeak).toBe(0)
+    expect(c.click).toBe(false)
+  })
+
+  it('measures the limiter look-ahead lag and shifts its windows by it', () => {
+    const c = analyseCancel(signal({ lag: 0.006 }), rate)
+    expect(c.delay).toBeCloseTo(0.006, 4)
+    expect(c.afterFadePeak).toBe(0)
+    expect(c.click).toBe(false)
+    expect(analyseCancel(signal({ lag: 0.006, cut: true }), rate).click).toBe(true)
+  })
+
+  it('sees a note that sounded although cancelled at its start', () => {
+    expect(analyseCancel(signal({ silentSounds: true }), rate).silentPeak).toBeGreaterThan(0.1)
+  })
+
+  it('sees a cut (click) as a fade step larger than the note steps', () => {
+    expect(analyseCancel(signal({ cut: true }), rate).click).toBe(true)
+  })
+})
