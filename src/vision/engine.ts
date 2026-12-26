@@ -1,4 +1,5 @@
 import type {
+  ControlChange,
   HitLog,
   HandFrame,
   NoteCancel,
@@ -7,6 +8,7 @@ import type {
   PitchBend,
 } from '../contracts/types'
 import { createCrossingDetector } from './crossing'
+import { createContinuousGesture } from './gestures/continuous'
 import { createPluckGesture } from './gestures/pluck'
 import { createStrumGesture } from './gestures/strum'
 import { createLayoutResolver, type LayoutResolver } from './layouts'
@@ -20,6 +22,7 @@ export interface VisionEngineOptions {
   emitNote(event: NoteEvent): void
   emitOff(event: NoteOff): void
   emitBend(event: PitchBend): void
+  emitControl(event: ControlChange): void
   emitCancel(event: NoteCancel): void
   emitLog(log: HitLog): void
   layoutResolver?: LayoutResolver
@@ -40,6 +43,13 @@ export function createVisionEngine(options: VisionEngineOptions): VisionEngine {
     emitOff: options.emitOff,
     emitBend: options.emitBend,
   })
+  const continuous = createContinuousGesture({
+    id: options.id,
+    emitNote: options.emitNote,
+    emitOff: options.emitOff,
+    emitBend: options.emitBend,
+    emitControl: options.emitControl,
+  })
   const predictor = createPredictor({
     predict: options.predict,
     now: options.now,
@@ -59,6 +69,11 @@ export function createVisionEngine(options: VisionEngineOptions): VisionEngine {
     push(frame) {
       const smoothed = smoother.push(frame)
       const baseLayout = layouts.current()
+      if (baseLayout.id === 'theremin') {
+        continuous.push(smoothed, baseLayout)
+        return
+      }
+      continuous.leave(smoothed.time)
       let layout = baseLayout
       if (baseLayout.id === 'guitar') {
         layout = layouts.current(strum.chordDegree(smoothed, baseLayout))
@@ -73,6 +88,7 @@ export function createVisionEngine(options: VisionEngineOptions): VisionEngine {
       crossing.reset()
       strum.reset()
       pluck.reset()
+      continuous.reset()
       predictor.reset()
     },
     stop() {
@@ -80,6 +96,7 @@ export function createVisionEngine(options: VisionEngineOptions): VisionEngine {
       crossing.reset()
       strum.reset()
       pluck.reset()
+      continuous.reset()
       predictor.reset()
       layouts.stop()
     },

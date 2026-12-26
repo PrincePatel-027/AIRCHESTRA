@@ -94,6 +94,7 @@ function harness(
     emitNote: (event) => notes.push(event),
     emitOff: (event) => offs.push(event),
     emitBend: (event) => bends.push(event),
+    emitControl: () => undefined,
     emitCancel: (event) => cancels.push(event),
     emitLog: (log) => logs.push(log),
     layoutResolver,

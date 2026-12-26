@@ -88,6 +88,7 @@ function harness(mirrorHands: boolean, predict = false) {
     emitNote: (event) => notes.push(event),
     emitOff: () => undefined,
     emitBend: () => undefined,
+    emitControl: () => undefined,
     emitCancel: (event) => cancels.push(event),
     emitLog: (log) => logs.push(log),
     layoutResolver,
