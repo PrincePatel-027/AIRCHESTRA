@@ -5,6 +5,7 @@ import { VEL_GAIN_FLOOR, noteGain } from './schedule'
 import {
   VEL_LP_MAX_HZ,
   VEL_LP_MIN_HZ,
+  VOICE_KIND,
   createSampleVoice,
   pickSample,
   velocityCutoff,
@@ -51,6 +52,32 @@ describe('velocity curves (TECH_SPEC 9.2)', () => {
     expect(velocityCutoff(2)).toBeCloseTo(VEL_LP_MAX_HZ)
     const c = grid.map(velocityCutoff)
     for (let i = 1; i < c.length; i++) expect(c[i]).toBeGreaterThan(c[i - 1])
+  })
+})
+
+describe('VOICE_KIND (TASKS L2.4)', () => {
+  it('registers every playable instrument; pads are exactly the sets with fixed notes', () => {
+    expect(Object.keys(VOICE_KIND).sort()).toEqual(Object.keys(INSTRUMENTS).sort())
+    for (const def of Object.values(INSTRUMENTS)) {
+      const fixed = def.lines.some((l) => l.note !== undefined)
+      expect(VOICE_KIND[def.id] === 'pad', def.id).toBe(fixed)
+      expect(VOICE_KIND[def.id] === 'synth', def.id).toBe(def.samples.length === 0)
+    }
+  })
+
+  it('a pad set never falls through to the nearest-file path, a sampler set never to the pad path', () => {
+    // A def with both kinds of file names: only its own kind's rule may pick.
+    const mixed = {
+      ...INSTRUMENTS.drumkit,
+      samples: [...INSTRUMENTS.drumkit.samples, '037_v1.wav'],
+    }
+    expect(pickSample(mixed, 37, 0.1)).toBeNull()
+    const keysWithPad = {
+      ...INSTRUMENTS.keys,
+      lines: [...INSTRUMENTS.keys.lines, { id: 'x', label: 'x', x0: 0, x1: 0, y: 0, note: 51 }],
+      samples: [...INSTRUMENTS.keys.samples, 'x_v1.wav'],
+    }
+    expect(pickSample(keysWithPad, 51, 0.1)?.file).toBe('051_v1.wav')
   })
 })
 

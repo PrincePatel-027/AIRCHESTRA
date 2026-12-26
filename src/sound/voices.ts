@@ -21,6 +21,20 @@ export const RELEASE_MS: Readonly<Record<PlayableInstrumentId, number>> = {
   theremin: 80,
 }
 
+/** How each instrument sounds (TASKS L2.4, TECH_SPEC 9.2): `pad` plays the pad's own file at its own pitch
+ *  (tabla, drumkit; never repitched, never bent), `sampler` plays the nearest sampled note detuned to the note
+ *  (keys, guitar, sitar), `synth` is the theremin's Tone Synth and has no files. vocal has no notes: its clips go
+ *  through rack.playAudio. */
+export type VoiceKind = 'pad' | 'sampler' | 'synth'
+export const VOICE_KIND: Readonly<Record<PlayableInstrumentId, VoiceKind>> = {
+  tabla: 'pad',
+  drumkit: 'pad',
+  keys: 'sampler',
+  guitar: 'sampler',
+  sitar: 'sampler',
+  theremin: 'synth',
+}
+
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x))
 
 /** INSTRUMENTS.md section 2: layer = 1 + number of thresholds <= velocity; [] = one layer. Layer 1 is the softest. */
@@ -45,14 +59,17 @@ export interface SamplePick {
 const PITCHED = /^(\d{3})_v(\d+)\.wav$/
 
 /** Which file plays `note` at `velocity` (INSTRUMENTS.md sections 4 and 6). Pad sets (tabla, drumkit) name files
- *  by the pad whose note matches; pitched sets (keys, guitar, sitar) by zero-padded MIDI number, and the nearest
- *  sampled note of the layer plays (the lower one on a tie). null when the set has no file for the note. */
+ *  by the pad whose note matches, and a note with no pad is silent; sampler sets (keys, guitar, sitar) by
+ *  zero-padded MIDI number, and the nearest sampled note of the layer plays (the lower one on a tie). null when
+ *  the set has no file for the note, and always for the theremin, which has no files. */
 export function pickSample(def: InstrumentDef, note: Midi, velocity: Velocity): SamplePick | null {
+  const kind = VOICE_KIND[def.id]
+  if (kind === 'synth') return null
   const layer = velocityLayer(velocity, def.velocityLayers)
-  const pad = [...def.lines, ...(def.extraNotes ?? [])].find((p) => p.note === note)
-  if (pad) {
-    const file = `${pad.id}_v${layer}.wav`
-    return def.samples.includes(file) ? { file, cents: 0, bendable: false } : null
+  if (kind === 'pad') {
+    const pad = [...def.lines, ...(def.extraNotes ?? [])].find((p) => p.note === note)
+    const file = pad && `${pad.id}_v${layer}.wav`
+    return file && def.samples.includes(file) ? { file, cents: 0, bendable: false } : null
   }
   let best: { file: string; root: number } | null = null
   for (const file of def.samples) {
