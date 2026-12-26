@@ -3,6 +3,7 @@ import type { InstrumentRack } from '../contracts/api'
 import { INSTRUMENTS } from '../contracts/instruments'
 import type { InstrumentId, PlayableInstrumentId, SoundStatus } from '../contracts/types'
 import { loadInstrumentSet } from './loader'
+import { createVoiceTable, startAt } from './schedule'
 import { toneContextFor, type ToneContext } from './tone-context'
 
 // Lane parameters, TECH_SPEC 12.6 and 9.2 (start values, not shared constants).
@@ -45,7 +46,8 @@ export async function buildRack(ctx: BaseAudioContext, options: RackOptions = {}
 
   // One promise per instrument: in flight or ready. A rejected one is evicted so a retry loads again.
   const loads = new Map<InstrumentId, Promise<void>>()
-  const at = (time: number) => Math.max(time, ctx.currentTime)
+  const at = (time: number) => startAt(time, ctx.currentTime)
+  const voices = createVoiceTable(() => ctx.currentTime)
 
   function loadOne(id: InstrumentId): Promise<void> {
     const existing = loads.get(id)
@@ -79,11 +81,17 @@ export async function buildRack(ctx: BaseAudioContext, options: RackOptions = {}
       const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected')
       if (failed) throw failed.reason
     },
-    // shortcut: silent placeholders; voices, clamped scheduling and cancel fades are TASKS L2.3-L2.5.
+    // shortcut: no voice is built yet (TASKS L2.4). The voice factory will start at startAt(e.time, now) with
+    // noteGain(e.velocity, e.gain) and voices.add() it; it must also drop ended voices from the table.
     noteOn() {},
+    // shortcut: release fades over RELEASE_MS need the voices (TASKS L2.4).
     noteOff() {},
-    cancel() {},
-    bend() {},
+    cancel(e) {
+      voices.cancel(e)
+    },
+    bend(e) {
+      voices.bend(e)
+    },
     control(e) {
       const channel = channels.get(e.instrument)
       if (!channel) return
@@ -102,6 +110,7 @@ export async function buildRack(ctx: BaseAudioContext, options: RackOptions = {}
       output.disconnect()
       channels.clear()
       loads.clear()
+      voices.clear()
     },
   }
 }
