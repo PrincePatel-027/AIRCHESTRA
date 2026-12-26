@@ -15,13 +15,22 @@ export function setDecodeContext(ctx: BaseAudioContext | null): void {
   decodeCtx = ctx
 }
 
+// audio/* is what Vite and most hosts send for .wav; some static hosts send octet-stream or no type at all.
+const isAudioType = (type: string): boolean =>
+  type === '' || /^(audio\/|application\/octet-stream)/i.test(type.trim())
+
 export function loadBuffer(url: string, rackCtx: BaseAudioContext): Promise<AudioBuffer> {
   const existing = cache.get(url)
   if (existing) return existing
   const ctx = decodeCtx ?? rackCtx
   const pending = (async () => {
     const res = await fetch(url)
-    if (!res.ok) throw new Error(`sound: ${url} answered HTTP ${res.status}`)
+    if (!res.ok) throw new Error(`sound: sample not found: ${url} (HTTP ${res.status})`)
+    // Vite's dev server (and an SPA host) answers a missing file with 200 and index.html, which would
+    // otherwise surface as "EncodingError: Unable to decode audio data".
+    const type = res.headers.get('content-type') ?? ''
+    if (!isAudioType(type))
+      throw new Error(`sound: sample not found: ${url} (answered ${type}, not audio)`)
     return ctx.decodeAudioData(await res.arrayBuffer())
   })()
   cache.set(url, pending)

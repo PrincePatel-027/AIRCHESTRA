@@ -41,6 +41,28 @@ export function devNotes(id: PlayableInstrumentId): Midi[] {
   }
 }
 
+/** Key that plays the vocal test clip (vocal has no notes: L4 records real takes, so the page synthesises one). */
+export const VOCAL_KEY = 'v'
+export const VOCAL_CLIP = { seconds: 1, hz: 220, peak: 0.5, fadeS: 0.02 } as const
+
+/** A one-second sung "aah" stand-in: 220 Hz with three harmonics and a 5 Hz vibrato, peak VOCAL_CLIP.peak,
+ *  20 ms linear fades so it starts and ends at zero. */
+export function vocalTestClip(sampleRate: number): Float32Array<ArrayBuffer> {
+  const { seconds, hz, peak, fadeS } = VOCAL_CLIP
+  const n = Math.round(seconds * sampleRate)
+  const out = new Float32Array(n)
+  let phase = 0
+  for (let i = 0; i < n; i++) {
+    const t = i / sampleRate
+    phase += (2 * Math.PI * hz * 2 ** ((0.3 * Math.sin(2 * Math.PI * 5 * t)) / 12)) / sampleRate
+    const fade = Math.min(1, i / (fadeS * sampleRate), (n - 1 - i) / (fadeS * sampleRate))
+    // Harmonic weights 1 + 0.5 + 0.25 sum to 1.75, so peak / 1.75 keeps |x| <= peak.
+    const x = Math.sin(phase) + 0.5 * Math.sin(2 * phase) + 0.25 * Math.sin(3 * phase)
+    out[i] = (peak / 1.75) * x * fade
+  }
+  return out
+}
+
 export interface ScoreNote {
   instrument: PlayableInstrumentId
   note: Midi

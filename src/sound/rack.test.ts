@@ -27,7 +27,7 @@ const loader = vi.hoisted(() => ({
 }))
 vi.mock('./loader', () => loader)
 
-const { buildRack, CONTROL_SMOOTH_S, LIMITER } = await import('./rack')
+const { buildRack, CEILING, CONTROL_SMOOTH_S, LIMITER, ceilingCurve } = await import('./rack')
 const { createInstruments } = await import('./index')
 
 beforeEach(() => {
@@ -86,17 +86,51 @@ describe('createInstruments: context', () => {
       expect(ctx.nodes.every((n) => n.owner === ctx)).toBe(true)
       const playable = Object.keys(INSTRUMENTS).length
       expect(ctx.nodes.filter((n) => n.kind === 'gain')).toHaveLength(playable + 2)
-      const [output, limiter, master, ...channels] = ctx.nodes
+      const [output, limiter, master, ...rest] = ctx.nodes
+      const channels = rest.slice(0, playable)
+      const [ceiling] = ctx.of('shaper')
       expect(rack.output).toBe(output)
       expect(output.connect).toHaveBeenCalledWith(ctx.destination)
       expect(limiter.kind).toBe('compressor')
-      expect(limiter.connect).toHaveBeenCalledWith(output)
+      expect(limiter.connect).toHaveBeenCalledTimes(1)
+      expect(limiter.connect).toHaveBeenCalledWith(ceiling)
+      expect(ceiling.connect).toHaveBeenCalledTimes(1)
+      expect(ceiling.connect).toHaveBeenCalledWith(output)
+      expect(ceiling.oversample).toBe('none')
+      expect(ceiling.curve).toEqual(ceilingCurve())
       expect(limiter.threshold.value).toBe(LIMITER.threshold)
       expect(limiter.ratio.value).toBe(LIMITER.ratio)
       expect(master.connect).toHaveBeenCalledWith(limiter)
       for (const channel of channels) expect(channel.connect).toHaveBeenCalledWith(master)
     },
   )
+})
+
+/** What a WaveShaperNode does with one input sample (Web Audio spec): inputs beyond -1..1 take the end values,
+ *  inputs between curve points are linearly interpolated. */
+function shape(curve: Float32Array, x: number): number {
+  const v = ((curve.length - 1) * (x + 1)) / 2
+  if (v <= 0) return curve[0]
+  if (v >= curve.length - 1) return curve[curve.length - 1]
+  const k = Math.floor(v)
+  return curve[k] + (curve[k + 1] - curve[k]) * (v - k)
+}
+
+describe('output ceiling after the limiter', () => {
+  it('holds every input, including the 1.064 the dev page rendered, at or below CEILING <= 1.0', () => {
+    const curve = ceilingCurve()
+    expect(CEILING).toBeLessThanOrEqual(1)
+    for (const x of [1.064, 1.5, 4, 100, 0.99, -0.99, -1.064, -4]) {
+      expect(Math.abs(shape(curve, x))).toBeLessThanOrEqual(CEILING + 1e-6)
+    }
+    expect(shape(curve, 1.064)).toBeCloseTo(CEILING, 6)
+    expect(shape(curve, -1.064)).toBeCloseTo(-CEILING, 6)
+  })
+
+  it('passes a signal below the ceiling through unchanged', () => {
+    const curve = ceilingCurve()
+    for (const x of [0, 0.001, -0.25, 0.5, -0.9, 0.97]) expect(shape(curve, x)).toBeCloseTo(x, 6)
+  })
 })
 
 describe('rack behaviour', () => {

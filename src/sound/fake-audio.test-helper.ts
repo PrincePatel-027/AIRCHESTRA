@@ -10,7 +10,7 @@ export interface FakeParam {
 }
 
 export interface FakeNode {
-  kind: 'gain' | 'compressor' | 'source' | 'filter'
+  kind: 'gain' | 'compressor' | 'source' | 'filter' | 'shaper'
   owner: FakeContext
   connect: ReturnType<typeof vi.fn>
   disconnect: ReturnType<typeof vi.fn>
@@ -20,6 +20,9 @@ export interface FakeNode {
   ratio: FakeParam
   attack: FakeParam
   release: FakeParam
+  // WaveShaperNode
+  curve: Float32Array | null
+  oversample: string
   // BiquadFilterNode
   type: string
   frequency: FakeParam
@@ -68,6 +71,8 @@ export class FakeContext {
       ratio: param(),
       attack: param(),
       release: param(),
+      curve: null,
+      oversample: 'none',
       type: 'lowpass',
       frequency: param(350),
       Q: param(1),
@@ -98,6 +103,10 @@ export class FakeContext {
     return this.node('filter')
   }
 
+  createWaveShaper() {
+    return this.node('shaper')
+  }
+
   /** Nodes of one kind, in build order. */
   of(kind: FakeNode['kind']): FakeNode[] {
     return this.nodes.filter((n) => n.kind === kind)
@@ -113,12 +122,30 @@ export class FakeContext {
 export class FakeOfflineContext extends FakeContext {}
 
 /** A fetch fake: the body of every response is the URL, so the fake decode names the buffer after it.
- *  URLs in `failing` answer 404 until removed. */
-export function fakeFetch(failing = new Set<string>()) {
+ *  URLs in `failing` answer 404 until removed; URLs in `html` answer 200 text/html (Vite's dev-server fallback
+ *  for a missing file). */
+export function fakeFetch(failing = new Set<string>(), html = new Set<string>()) {
   const fn = vi.fn(async (url: string) => {
     if (failing.has(url))
-      return { ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) }
-    return { ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode(url).buffer }
+      return {
+        ok: false,
+        status: 404,
+        headers: new Headers({ 'content-type': 'text/html' }),
+        arrayBuffer: async () => new ArrayBuffer(0),
+      }
+    if (html.has(url))
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'text/html' }),
+        arrayBuffer: async () => new TextEncoder().encode('<!doctype html>').buffer,
+      }
+    return {
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'audio/wav' }),
+      arrayBuffer: async () => new TextEncoder().encode(url).buffer,
+    }
   })
-  return { fn, failing }
+  return { fn, failing, html }
 }

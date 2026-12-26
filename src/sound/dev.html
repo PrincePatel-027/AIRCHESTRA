@@ -48,9 +48,12 @@
       <code>startSound</code> and loads all six instruments. Keys <b>1</b>-<b>6</b> pick the
       instrument; the letter keys shown below play it (hold for a sustained note). Hold
       <b>Shift</b> for a soft hit. <b>Arrow up/down</b> bend the sounding sitar or theremin note.
+      <b>V</b> (or the button) plays a synthesised one-second vocal clip through
+      <code>rack.playAudio</code> at the hard velocity as gain.
     </p>
     <button id="start">Start audio</button>
     <button id="offline" disabled>Offline render (two bars)</button>
+    <button id="vocal" disabled>Play vocal clip (V)</button>
     <button id="retry" disabled>Retry failed instruments</button>
     <label
       >Hard velocity <input id="velocity" type="range" min="0" max="1" step="0.05" value="0.9"

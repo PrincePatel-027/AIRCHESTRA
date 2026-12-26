@@ -10,9 +10,11 @@ import {
   CANCEL_CHECK,
   DEV_INSTRUMENTS,
   LETTERS,
+  VOCAL_KEY,
   analyseCancel,
   devNotes,
   twoBarScore,
+  vocalTestClip,
   type ScoreNote,
 } from './dev-score'
 import { createInstruments, startSound } from './index'
@@ -29,6 +31,8 @@ function log(line: string) {
 const status = new Map<PlayableInstrumentId, SoundStatus>()
 let current: PlayableInstrumentId = 'tabla'
 let ctx: AudioContext | null = null
+let liveRack: InstrumentRack | null = null
+let vocalClip: AudioBuffer | null = null
 let counter = 0
 const held = new Map<string, { id: string; instrument: PlayableInstrumentId }>()
 let bendSemitones = 0
@@ -71,9 +75,10 @@ async function start() {
     log(`sound:status ${s.instrument} ${s.state}${s.error ? ` (${s.error})` : ''}`)
     render()
   })
-  await startSound(ctx)
+  liveRack = await startSound(ctx)
   for (const instrument of DEV_INSTRUMENTS) bus.emit('instrument:select', { instrument })
   $<HTMLButtonElement>('offline').disabled = false
+  $<HTMLButtonElement>('vocal').disabled = false
   $<HTMLButtonElement>('start').disabled = true
   log(`live context ${ctx.sampleRate} Hz, base latency ${(ctx.baseLatency * 1000).toFixed(1)} ms`)
 }
@@ -105,6 +110,19 @@ function noteOff(key: string) {
   bus.emit('note:off', { id: h.id, time: ctx.currentTime })
 }
 
+/** Vocal has no notes: play the synthesised test clip through rack.playAudio, as L3 plays a vocal track. */
+function playVocal() {
+  if (!ctx || !liveRack) return
+  if (!vocalClip) {
+    const samples = vocalTestClip(ctx.sampleRate)
+    vocalClip = ctx.createBuffer(1, samples.length, ctx.sampleRate)
+    vocalClip.copyToChannel(samples, 0)
+  }
+  const gain = Number($<HTMLInputElement>('velocity').value)
+  liveRack.playAudio(vocalClip, ctx.currentTime, gain)
+  log(`vocal clip ${vocalClip.duration.toFixed(2)} s via rack.playAudio gain ${gain.toFixed(2)}`)
+}
+
 function bend(delta: number) {
   if (!ctx) return
   const h = [...held.values()].find((n) => n.instrument === 'sitar' || n.instrument === 'theremin')
@@ -127,6 +145,10 @@ window.addEventListener('keydown', (e) => {
     render()
     return
   }
+  if (e.key.toLowerCase() === VOCAL_KEY) {
+    playVocal()
+    return
+  }
   if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
     e.preventDefault()
     bend(e.key === 'ArrowUp' ? 0.5 : -0.5)
@@ -141,6 +163,8 @@ $<HTMLInputElement>('volume').addEventListener('input', (e) => {
   const value = Number((e.target as HTMLInputElement).value)
   bus.emit('control', { instrument: current, param: 'volume', value, time: ctx.currentTime })
 })
+
+$<HTMLButtonElement>('vocal').addEventListener('click', playVocal)
 
 $<HTMLButtonElement>('retry').addEventListener('click', () => {
   for (const [instrument, s] of status)

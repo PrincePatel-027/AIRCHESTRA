@@ -6,9 +6,36 @@ import {
   DEV_INSTRUMENTS,
   LETTERS,
   analyseCancel,
+  VOCAL_CLIP,
+  VOCAL_KEY,
   devNotes,
   twoBarScore,
+  vocalTestClip,
 } from './dev-score'
+
+describe('vocalTestClip', () => {
+  it('is one second, sounds, stays under its peak and starts and ends at zero (no click)', () => {
+    const clip = vocalTestClip(48000)
+    expect(clip).toHaveLength(48000)
+    let peak = 0
+    for (const x of clip) peak = Math.max(peak, Math.abs(x))
+    expect(peak).toBeGreaterThan(VOCAL_CLIP.peak / 2)
+    expect(peak).toBeLessThanOrEqual(VOCAL_CLIP.peak)
+    expect(clip[0]).toBe(0)
+    expect(Math.abs(clip[clip.length - 1])).toBeLessThan(1e-6)
+    // Inside the fades no step between samples is larger than in the steady part.
+    const step = (from: number, to: number) => {
+      let s = 0
+      for (let i = from + 1; i < to; i++) s = Math.max(s, Math.abs(clip[i] - clip[i - 1]))
+      return s
+    }
+    expect(step(0, 960)).toBeLessThanOrEqual(step(960, 47040) * 1.05)
+  })
+
+  it('its key is free: not one of the note letters', () => {
+    expect(LETTERS.includes(VOCAL_KEY)).toBe(false)
+  })
+})
 
 describe('devNotes', () => {
   it('maps the exact fixed notes of tabla and drumkit, and the scale degrees of the pitched sets', () => {

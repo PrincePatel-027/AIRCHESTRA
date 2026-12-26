@@ -264,14 +264,41 @@ describe('lazy load and the shared buffer cache (TASKS L2.6)', () => {
     expect(offline.decodeAudioData).toHaveBeenCalledTimes(INSTRUMENTS.tabla.samples.length)
   })
 
+  it('a 200 text/html answer (Vite fallback for a missing file) is "sample not found", not a decode error', async () => {
+    const { ctx, rack, statuses } = await liveRack()
+    const bad = sampleUrl('keys', '060_v2.wav')
+    net.html.add(bad)
+    await expect(rack.load(['keys'])).rejects.toThrow(/sample not found: .*060_v2\.wav/)
+    expect(statuses).toEqual([
+      { instrument: 'keys', state: 'loading' },
+      {
+        instrument: 'keys',
+        state: 'error',
+        error: `sound: sample not found: ${bad} (answered text/html, not audio)`,
+      },
+    ])
+    // The HTML body never reached decodeAudioData.
+    expect(ctx.decodeAudioData).toHaveBeenCalledTimes(INSTRUMENTS.keys.samples.length - 1)
+
+    // Same retry behaviour as a 404: once the file is there, a re-load goes loading -> ready.
+    net.html.clear()
+    await rack.load(['keys'])
+    expect(statuses.slice(2)).toEqual([
+      { instrument: 'keys', state: 'loading' },
+      { instrument: 'keys', state: 'ready' },
+    ])
+  })
+
   it('a failed file is evicted: the retry refetches only it and goes loading -> ready', async () => {
     const { rack, statuses } = await liveRack()
     const bad = sampleUrl('keys', '060_v2.wav')
     net.failing.add(bad)
-    await expect(rack.load(['keys'])).rejects.toThrow(/060_v2\.wav answered HTTP 404/)
+    await expect(rack.load(['keys'])).rejects.toThrow(
+      /sample not found: .*060_v2\.wav \(HTTP 404\)/,
+    )
     expect(statuses).toEqual([
       { instrument: 'keys', state: 'loading' },
-      { instrument: 'keys', state: 'error', error: `sound: ${bad} answered HTTP 404` },
+      { instrument: 'keys', state: 'error', error: `sound: sample not found: ${bad} (HTTP 404)` },
     ])
 
     net.failing.clear()

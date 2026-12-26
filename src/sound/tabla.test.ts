@@ -76,7 +76,7 @@ describe('tabla on the rack', () => {
   it('a missing file gives sound:status error and later notes stay silent, without throwing', async () => {
     const { ctx, r, statuses } = await rack()
     net.failing.add(sampleUrl('tabla', 'dha_v2.wav'))
-    await expect(r.load(['tabla'])).rejects.toThrow(/dha_v2\.wav answered HTTP 404/)
+    await expect(r.load(['tabla'])).rejects.toThrow(/sample not found: .*dha_v2\.wav \(HTTP 404\)/)
     expect(statuses.at(-1)).toMatchObject({ instrument: 'tabla', state: 'error' })
     expect(() =>
       r.noteOn({ id: 'd', instrument: 'tabla', note: 65, velocity: 1, time: 0, source: 'loop' }),

@@ -11,6 +11,21 @@ import { RELEASE_MS, createSampleVoice, pickSample, velocityCutoff } from './voi
 // Lane parameters, TECH_SPEC 12.6 and 9.2 (start values, not shared constants).
 export const CONTROL_SMOOTH_S = 0.02
 export const LIMITER = { threshold: -3, knee: 0, ratio: 20, attack: 0.003, release: 0.25 } as const
+/** Hard output ceiling after the limiter (linear, about -0.18 dBFS). The DynamicsCompressorNode alone does not
+ *  hold 1.0: Chromium adds automatic makeup gain (about +1.4 dB at these settings) and the 3 ms attack lets
+ *  onsets through, so a hot mix peaked at 1.064 offline (browser check of the L2 dev page). */
+export const CEILING = 0.98
+
+/** WaveShaper curve over input -1..1: identity inside +-ceiling, flat at +-ceiling outside it. A WaveShaper
+ *  holds inputs beyond +-1 at the end values, so no input can leave +-ceiling. */
+export function ceilingCurve(ceiling: number = CEILING, points = 1025): Float32Array<ArrayBuffer> {
+  const curve = new Float32Array(points)
+  for (let i = 0; i < points; i++) {
+    const x = (i / (points - 1)) * 2 - 1
+    curve[i] = Math.max(-ceiling, Math.min(ceiling, x))
+  }
+  return curve
+}
 
 export interface RackOptions {
   /** Live rack only: receives sound:status. An offline rack is built without it and emits nothing. */
@@ -26,7 +41,7 @@ export async function buildRack(ctx: BaseAudioContext, options: RackOptions = {}
   const tone = toneContextFor(ctx)
   const { onStatus } = options
 
-  // Graph: channel -> master -> limiter -> output -> destination. Native nodes, all on ctx.
+  // Graph: channel -> master -> limiter -> ceiling -> output -> destination. Native nodes, all on ctx.
   const output = ctx.createGain()
   output.connect(ctx.destination)
   const limiter = ctx.createDynamicsCompressor()
@@ -35,7 +50,6 @@ export async function buildRack(ctx: BaseAudioContext, options: RackOptions = {}
   limiter.ratio.value = LIMITER.ratio
   limiter.attack.value = LIMITER.attack
   limiter.release.value = LIMITER.release
-  limiter.connect(output)
   const master = ctx.createGain()
   master.connect(limiter)
 
@@ -45,6 +59,14 @@ export async function buildRack(ctx: BaseAudioContext, options: RackOptions = {}
     channel.connect(master)
     channels.set(id, channel)
   }
+
+  // Built after the channels so the output, limiter, master, channel node order stays as before.
+  // oversample 'none': the up/down-sampling filters of '2x'/'4x' can ring past the ceiling again.
+  const ceiling = ctx.createWaveShaper()
+  ceiling.curve = ceilingCurve()
+  ceiling.oversample = 'none'
+  limiter.connect(ceiling)
+  ceiling.connect(output)
 
   // One promise per instrument: in flight or ready. A rejected one is evicted so a retry loads again.
   const loads = new Map<InstrumentId, Promise<void>>()
@@ -162,6 +184,7 @@ export async function buildRack(ctx: BaseAudioContext, options: RackOptions = {}
       for (const channel of channels.values()) channel.disconnect()
       master.disconnect()
       limiter.disconnect()
+      ceiling.disconnect()
       output.disconnect()
       theremin?.dispose()
       theremin = null
