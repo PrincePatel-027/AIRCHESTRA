@@ -86,6 +86,8 @@ function harness(mirrorHands: boolean, predict = false) {
     now: () => now,
     id: () => `guitar-${nextId++}`,
     emitNote: (event) => notes.push(event),
+    emitOff: () => undefined,
+    emitBend: () => undefined,
     emitCancel: (event) => cancels.push(event),
     emitLog: (log) => logs.push(log),
     layoutResolver,

@@ -1,5 +1,13 @@
-import type { HitLog, HandFrame, NoteCancel, NoteEvent } from '../contracts/types'
+import type {
+  HitLog,
+  HandFrame,
+  NoteCancel,
+  NoteEvent,
+  NoteOff,
+  PitchBend,
+} from '../contracts/types'
 import { createCrossingDetector } from './crossing'
+import { createPluckGesture } from './gestures/pluck'
 import { createStrumGesture } from './gestures/strum'
 import { createLayoutResolver, type LayoutResolver } from './layouts'
 import { createPredictor } from './predictor'
@@ -10,6 +18,8 @@ export interface VisionEngineOptions {
   now(): number
   id(): string
   emitNote(event: NoteEvent): void
+  emitOff(event: NoteOff): void
+  emitBend(event: PitchBend): void
   emitCancel(event: NoteCancel): void
   emitLog(log: HitLog): void
   layoutResolver?: LayoutResolver
@@ -26,12 +36,22 @@ export function createVisionEngine(options: VisionEngineOptions): VisionEngine {
   const crossing = createCrossingDetector()
   const layouts = options.layoutResolver ?? createLayoutResolver()
   const strum = createStrumGesture()
+  const pluck = createPluckGesture({
+    emitOff: options.emitOff,
+    emitBend: options.emitBend,
+  })
   const predictor = createPredictor({
     predict: options.predict,
     now: options.now,
     id: options.id,
-    emitNote: options.emitNote,
-    emitCancel: options.emitCancel,
+    emitNote: (event) => {
+      pluck.noteOn(event)
+      options.emitNote(event)
+    },
+    emitCancel: (event) => {
+      pluck.cancel(event)
+      options.emitCancel(event)
+    },
     emitLog: options.emitLog,
   })
 
@@ -39,22 +59,27 @@ export function createVisionEngine(options: VisionEngineOptions): VisionEngine {
     push(frame) {
       const smoothed = smoother.push(frame)
       const baseLayout = layouts.current()
-      const layout =
-        baseLayout.id === 'guitar'
-          ? layouts.current(strum.chordDegree(smoothed, baseLayout))
-          : baseLayout
+      let layout = baseLayout
+      if (baseLayout.id === 'guitar') {
+        layout = layouts.current(strum.chordDegree(smoothed, baseLayout))
+      } else if (baseLayout.id === 'sitar') {
+        layout = pluck.resolve(smoothed, baseLayout)
+      }
       predictor.push(smoothed, layout, crossing.push(smoothed, layout))
+      if (layout.id === 'sitar') pluck.afterFrame(smoothed.time)
     },
     reset() {
       smoother.reset()
       crossing.reset()
       strum.reset()
+      pluck.reset()
       predictor.reset()
     },
     stop() {
       smoother.reset()
       crossing.reset()
       strum.reset()
+      pluck.reset()
       predictor.reset()
       layouts.stop()
     },

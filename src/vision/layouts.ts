@@ -14,6 +14,8 @@ export interface ResolvedLine extends Line {
 }
 
 export interface ResolvedInstrument extends Omit<InstrumentDef, 'lines'> {
+  key: Key
+  scale: Scale
   lines: readonly ResolvedLine[]
 }
 
@@ -46,6 +48,8 @@ export function resolveInstrumentLayout(
   const voicing = definition.id === 'guitar' ? guitarVoicing(key, scale, chordDegree) : []
   return {
     ...definition,
+    key,
+    scale,
     lines: definition.lines.map((line) => ({
       ...line,
       resolvedNote:

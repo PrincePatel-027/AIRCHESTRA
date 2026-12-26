@@ -66,6 +66,8 @@ export function startVision(video: HTMLVideoElement, ctx: AudioContext): () => v
     now: () => ctx.currentTime,
     id: () => `vision-${nextNoteId++}`,
     emitNote: (event) => bus.emit('note:on', event),
+    emitOff: (event) => bus.emit('note:off', event),
+    emitBend: (event) => bus.emit('note:bend', event),
     emitCancel: (event) => bus.emit('note:cancel', event),
     emitLog: (log) => bus.emit('hit:log', log),
   })
