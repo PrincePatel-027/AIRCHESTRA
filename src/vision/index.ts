@@ -9,6 +9,7 @@ import { bus } from '../contracts/bus'
 import { INSTRUMENTS } from '../contracts/instruments'
 import type { PlayableInstrumentId } from '../contracts/types'
 import { createLandmarkRecorder } from './recorder'
+import { createVisionEngine } from './engine'
 import { startVisionTracker } from './tracker'
 
 const modelAssetPath = '/models/hand_landmarker.task'
@@ -58,6 +59,16 @@ export function startVision(video: HTMLVideoElement, ctx: AudioContext): () => v
   }
 
   const params = new URLSearchParams(window.location.search)
+  const predict = params.get('predict') !== '0'
+  let nextNoteId = 1
+  const engine = createVisionEngine({
+    predict,
+    now: () => ctx.currentTime,
+    id: () => `vision-${nextNoteId++}`,
+    emitNote: (event) => bus.emit('note:on', event),
+    emitCancel: (event) => bus.emit('note:cancel', event),
+    emitLog: (log) => bus.emit('hit:log', log),
+  })
   const instrument = recordInstrument(params)
   const recorder = instrument
     ? createLandmarkRecorder({
@@ -88,8 +99,11 @@ export function startVision(video: HTMLVideoElement, ctx: AudioContext): () => v
         video,
         ctx,
         landmarker,
-        predict: params.get('predict') !== '0',
-        emitHandFrame: (frame) => bus.emit('hand:frame', frame),
+        predict,
+        emitHandFrame: (frame) => {
+          bus.emit('hand:frame', frame)
+          engine.push(frame)
+        },
         emitVisionStats: (stats) => bus.emit('vision:stats', stats),
         onRecordedFrame: recorder
           ? (frame, metadata) => recorder.addFrame(frame, metadata)
@@ -104,6 +118,7 @@ export function startVision(video: HTMLVideoElement, ctx: AudioContext): () => v
     if (stopped) return
     stopped = true
     stopTracker?.()
+    engine.stop()
     downloadButton?.remove()
   }
 }
