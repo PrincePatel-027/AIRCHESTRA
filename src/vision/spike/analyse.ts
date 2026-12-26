@@ -10,6 +10,10 @@ export interface SpikeCsvRow {
   presentationTime: number
   confirmedTime: number
   clickStart: number
+  frameWaitMs?: number
+  detectMs?: number
+  confirmToClickMs?: number
+  delegate?: 'GPU' | 'CPU'
   outputLatency: number
   baseLatency: number
 }
@@ -372,6 +376,14 @@ export function parseSpikeCsv(csv: string): SpikeCsvRow[] {
       presentationTime: Number(value('presentationTime')),
       confirmedTime: Number(value('confirmedTime')),
       clickStart: Number(value('clickStart')),
+      ...(value('frameWaitMs') === '' ? {} : { frameWaitMs: Number(value('frameWaitMs')) }),
+      ...(value('detectMs') === '' ? {} : { detectMs: Number(value('detectMs')) }),
+      ...(value('confirmToClickMs') === ''
+        ? {}
+        : { confirmToClickMs: Number(value('confirmToClickMs')) }),
+      ...(value('delegate') === ''
+        ? {}
+        : { delegate: value('delegate') as 'GPU' | 'CPU' }),
       outputLatency: Number(value('outputLatency')),
       baseLatency: Number(value('baseLatency')),
     }

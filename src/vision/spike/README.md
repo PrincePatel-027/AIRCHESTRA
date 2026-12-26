@@ -2,6 +2,8 @@
 
 This page measures camera-to-landmark-to-click timing only. It does not run gesture prediction and it does not replace the constants automatically.
 
+Hardware recording is deferred by Prince's decision in issue #17. The steps below remain the future procedure; do not fill measured values during the current build-only work.
+
 ## Record each run
 
 1. Run `npm run dev`, then open `/src/vision/spike/` in desktop Chrome.

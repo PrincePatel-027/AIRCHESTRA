@@ -4,6 +4,7 @@ import {
   analyseSpike,
   createSpikeClick,
   pairOnsets,
+  parseSpikeCsv,
   type SpikeCsvRow,
 } from './analyse'
 
@@ -32,6 +33,30 @@ function csvRow(tap: number, interval: number, captureTime?: number): SpikeCsvRo
     baseLatency: 0.01,
   }
 }
+
+describe('parseSpikeCsv', () => {
+  it('keeps the per-stage latency breakdown and delegate', () => {
+    const rows = parseSpikeCsv(
+      'tap,captureTime,presentationTime,confirmedTime,clickStart,frameWaitMs,detectMs,confirmToClickMs,delegate,outputLatency,baseLatency\n0,100,103,1.25,1.3,5,7,50,GPU,0.048,0.01',
+    )
+
+    expect(rows).toEqual([
+      {
+        tap: 0,
+        captureTime: 100,
+        presentationTime: 103,
+        confirmedTime: 1.25,
+        clickStart: 1.3,
+        frameWaitMs: 5,
+        detectMs: 7,
+        confirmToClickMs: 50,
+        delegate: 'GPU',
+        outputLatency: 0.048,
+        baseLatency: 0.01,
+      },
+    ])
+  })
+})
 
 describe('pairOnsets', () => {
   it('matches only mutually unique pairs and retains ambiguous and unmatched events', () => {

@@ -3,6 +3,7 @@ import type { HandLandmarkerResult } from '@mediapipe/tasks-vision'
 import { FRAME_LAG_MS } from '../contracts/constants'
 import type { HandFrame, VisionStats } from '../contracts/types'
 import { perfToAudio } from '../contracts/clock'
+import { createHandIdentityTracker } from './hands'
 
 type TimeSource = HandFrame['timeSource']
 
@@ -22,12 +23,8 @@ export interface VisionTrackerOptions {
   predict?: boolean
 }
 
-function toHandFrame(
-  result: HandLandmarkerResult,
-  time: number,
-  timeSource: TimeSource,
-): HandFrame {
-  const hands = result.landmarks.flatMap((landmarks, index) => {
+function toHands(result: HandLandmarkerResult): HandFrame['hands'] {
+  return result.landmarks.flatMap((landmarks, index) => {
     const category = result.handedness[index]?.[0]
     if (!category) return []
 
@@ -43,8 +40,6 @@ function toHandFrame(
       },
     ]
   })
-
-  return { time, timeSource, hands }
 }
 
 export function startVisionTracker(options: VisionTrackerOptions): () => void {
@@ -59,6 +54,7 @@ export function startVisionTracker(options: VisionTrackerOptions): () => void {
   let skippedFrames = 0
   let processedFrames = 0
   let totalTrackingMs = 0
+  const handIdentities = createHandIdentityTracker()
 
   const emitStatsIfReady = (callbackNow: number) => {
     if (timeSource === null) return
@@ -106,7 +102,11 @@ export function startVisionTracker(options: VisionTrackerOptions): () => void {
     totalTrackingMs += now() - trackingStartedAt
     processedFrames += 1
 
-    const frame = toHandFrame(result, perfToAudio(options.ctx, timestampMs), timeSource)
+    const frame: HandFrame = {
+      time: perfToAudio(options.ctx, timestampMs),
+      timeSource,
+      hands: handIdentities.update(toHands(result)).map((tracked) => tracked.hand),
+    }
     options.emitHandFrame(frame)
     options.onRecordedFrame?.(frame, metadata)
     emitStatsIfReady(callbackNow)

@@ -6,6 +6,8 @@ import {
 
 import { perfToAudio } from '../../contracts/clock'
 import { CAMERA_HEIGHT, CAMERA_WIDTH, TARGET_FPS } from '../../contracts/constants'
+import type { HandFrame } from '../../contracts/types'
+import { createHandIdentityTracker } from '../hands'
 import {
   analyseSpike,
   createSpikeClick,
@@ -26,6 +28,10 @@ interface CsvRow {
   presentationTime: number
   confirmedTime: number
   clickStart: number
+  confirmToClickMs: number
+  frameWaitMs?: number
+  detectMs: number
+  delegate: 'GPU' | 'CPU'
   outputLatency: number
   baseLatency: number
 }
@@ -60,13 +66,22 @@ const landmarkerOptions = (delegate: 'GPU' | 'CPU'): HandLandmarkerOptions => ({
   numHands: 2,
 })
 
-async function createLandmarker(): Promise<HandLandmarker> {
+async function createLandmarker(): Promise<{
+  landmarker: HandLandmarker
+  delegate: 'GPU' | 'CPU'
+}> {
   const fileset = await FilesetResolver.forVisionTasks(wasmPath, false)
   try {
-    return await HandLandmarker.createFromOptions(fileset, landmarkerOptions('GPU'))
+    return {
+      landmarker: await HandLandmarker.createFromOptions(fileset, landmarkerOptions('GPU')),
+      delegate: 'GPU',
+    }
   } catch (error) {
     console.error('Spike GPU delegate failed; retrying on CPU', error)
-    return HandLandmarker.createFromOptions(fileset, landmarkerOptions('CPU'))
+    return {
+      landmarker: await HandLandmarker.createFromOptions(fileset, landmarkerOptions('CPU')),
+      delegate: 'CPU',
+    }
   }
 }
 
@@ -86,18 +101,35 @@ function startClick(ctx: AudioContext, buffer: AudioBuffer): number {
   return clickStart
 }
 
+const median = (values: readonly number[]) => {
+  if (values.length === 0) return 0
+  const sorted = [...values].sort((a, b) => a - b)
+  const middle = Math.floor(sorted.length / 2)
+  return sorted.length % 2 === 0 ? (sorted[middle - 1] + sorted[middle]) / 2 : sorted[middle]
+}
+
 function startFrameLoop(
   ctx: AudioContext,
   click: AudioBuffer,
   landmarker: HandLandmarker,
+  delegate: 'GPU' | 'CPU',
 ): () => void {
   let callbackId: number | undefined
   let stopped = false
   let source: 'captureTime' | 'presentationTime' | null = null
   let lastTimeMs = Number.NEGATIVE_INFINITY
-  const previous = new Map<string, PreviousPoint>()
+  let frameNumber = 0
+  const previous = new Map<number, PreviousPoint>()
+  const handIdentities = createHandIdentityTracker()
+  const detectSamples: number[] = []
+  let detectSampleIndex = 0
 
-  const onFrame: VideoFrameRequestCallback = (_now, metadata) => {
+  const medianDetectMs = () => median(detectSamples)
+  const updateStatus = () => {
+    status.textContent = `${rows.length} tap(s), delegate: ${delegate}, median detect: ${medianDetectMs().toFixed(2)} ms, timestamp source: ${source}`
+  }
+
+  const onFrame: VideoFrameRequestCallback = (callbackNow, metadata) => {
     if (stopped) return
     callbackId = video.requestVideoFrameCallback(onFrame)
     source ??= metadata.captureTime !== undefined ? 'captureTime' : 'presentationTime'
@@ -105,13 +137,39 @@ function startFrameLoop(
     if (timeMs === undefined || timeMs <= lastTimeMs) return
     lastTimeMs = timeMs
 
+    const detectStartedAt = performance.now()
     const result = landmarker.detectForVideo(video, timeMs)
-    for (let handIndex = 0; handIndex < result.landmarks.length; handIndex += 1) {
-      const point = result.landmarks[handIndex]?.[8]
-      const handedness = result.handedness[handIndex]?.[0]?.categoryName
-      if (!point || !handedness) continue
+    const detectMs = performance.now() - detectStartedAt
+    if (detectSamples.length < 120) detectSamples.push(detectMs)
+    else {
+      detectSamples[detectSampleIndex] = detectMs
+      detectSampleIndex = (detectSampleIndex + 1) % detectSamples.length
+    }
+    frameNumber += 1
+    if (frameNumber % 30 === 0) updateStatus()
 
-      const prior = previous.get(handedness)
+    const hands: HandFrame['hands'] = result.landmarks.flatMap((landmarks, index) => {
+      const category = result.handedness[index]?.[0]
+      if (!category) return []
+      return [
+        {
+          handedness:
+            category.categoryName === 'Left' ? ('Right' as const) : ('Left' as const),
+          landmarks: landmarks.map((landmark) => ({
+            x: 1 - landmark.x,
+            y: landmark.y,
+            z: landmark.z,
+          })),
+          score: category.score,
+        },
+      ]
+    })
+
+    for (const { id, hand } of handIdentities.update(hands)) {
+      const point = hand.landmarks[8]
+      if (!point) continue
+
+      const prior = previous.get(id)
       let armed = prior?.armed ?? true
       if (point.y <= lineY - rearmDistance) armed = true
       if (prior && armed && prior.y < lineY && point.y >= lineY) {
@@ -121,6 +179,7 @@ function startFrameLoop(
         const crossingX = prior.x + ratio * (point.x - prior.x)
         if (speed >= speedFloor && crossingX >= 0 && crossingX < 1) {
           const crossingMs = prior.timeMs + ratio * (timeMs - prior.timeMs)
+          const confirmedTime = perfToAudio(ctx, crossingMs)
           const clickStart = startClick(ctx, click)
           rows.push({
             tap: rows.length,
@@ -128,17 +187,23 @@ function startFrameLoop(
               ? {}
               : { captureTime: metadata.captureTime }),
             presentationTime: metadata.presentationTime,
-            confirmedTime: perfToAudio(ctx, crossingMs),
+            confirmedTime,
             clickStart,
+            confirmToClickMs: 1_000 * (clickStart - confirmedTime),
+            ...(metadata.captureTime === undefined
+              ? {}
+              : { frameWaitMs: callbackNow - metadata.captureTime }),
+            detectMs,
+            delegate,
             outputLatency: ctx.outputLatency || 0,
             baseLatency: ctx.baseLatency,
           })
           downloadButton.disabled = false
-          status.textContent = `${rows.length} tap(s), timestamp source: ${source}`
+          updateStatus()
           armed = false
         }
       }
-      previous.set(handedness, { x: point.x, y: point.y, timeMs, armed })
+      previous.set(id, { x: point.x, y: point.y, timeMs, armed })
     }
   }
 
@@ -153,7 +218,7 @@ function startFrameLoop(
 
 function csv(): string {
   const header =
-    'tap,captureTime,presentationTime,confirmedTime,clickStart,outputLatency,baseLatency'
+    'tap,captureTime,presentationTime,confirmedTime,clickStart,frameWaitMs,detectMs,confirmToClickMs,delegate,outputLatency,baseLatency'
   const body = rows.map((row) =>
     [
       row.tap,
@@ -161,6 +226,10 @@ function csv(): string {
       row.presentationTime,
       row.confirmedTime,
       row.clickStart,
+      row.frameWaitMs ?? '',
+      row.detectMs,
+      row.confirmToClickMs,
+      row.delegate,
       row.outputLatency,
       row.baseLatency,
     ].join(','),
@@ -184,9 +253,9 @@ startButton.addEventListener('click', async () => {
     })
     video.srcObject = stream
     await video.play()
-    const landmarker = await createLandmarker()
-    stopTracking = startFrameLoop(ctx, audioBuffer(ctx), landmarker)
-    status.textContent = 'Ready. Tap downward through the red line.'
+    const { landmarker, delegate } = await createLandmarker()
+    stopTracking = startFrameLoop(ctx, audioBuffer(ctx), landmarker, delegate)
+    status.textContent = `Ready. Delegate: ${delegate}. Tap downward through the red line.`
   } catch (error) {
     console.error(error)
     status.textContent = 'Could not start the latency spike. Check camera permission and assets.'
