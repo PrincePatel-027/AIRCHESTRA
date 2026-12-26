@@ -143,8 +143,21 @@ export async function buildRack(ctx: BaseAudioContext, options: RackOptions = {}
         channel.gain.setTargetAtTime(value, at(e.time), CONTROL_SMOOTH_S)
       }
     },
-    // shortcut: vocal clip playback is TASKS L2.4.
-    playAudio() {},
+    playAudio(buffer, time, gain) {
+      // Vocal clips (TASKS L2.4, CONTRACTS InstrumentRack.playAudio): buffer -> gain -> master, from the clamped
+      // time. Not a note, so not in the voice table: no note:off, cancel or bend reaches it.
+      const source = ctx.createBufferSource()
+      source.buffer = buffer
+      const level = ctx.createGain()
+      level.gain.value = Math.min(1, Math.max(0, gain))
+      source.connect(level)
+      level.connect(master)
+      source.onended = () => {
+        source.disconnect()
+        level.disconnect()
+      }
+      source.start(at(time))
+    },
     dispose() {
       for (const channel of channels.values()) channel.disconnect()
       master.disconnect()
