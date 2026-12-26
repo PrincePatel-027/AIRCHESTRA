@@ -174,8 +174,10 @@ export function createPredictor(options: PredictorOptions): Predictor {
         const point = pointKey(crossing.handId, crossing.point)
         confirmedKeys.add(key)
 
-        for (const other of [...pending.values()]) {
-          if (other.pointKey === point && other.key !== key) ghost(other, frame.time)
+        if (layout.gesture !== 'strum') {
+          for (const other of [...pending.values()]) {
+            if (other.pointKey === point && other.key !== key) ghost(other, frame.time)
+          }
         }
 
         let prediction = pending.get(key)
@@ -264,13 +266,32 @@ export function createPredictor(options: PredictorOptions): Predictor {
             continue
           }
 
+          if (
+            layout.gesture === 'strum' &&
+            [...pending.values()].some((prediction) => prediction.pointKey === historyKey)
+          ) {
+            continue
+          }
+
+          const candidates: {
+            line: ResolvedLine
+            note: number
+            crossing: { seconds: number; speed: number; x: number }
+          }[] = []
           for (const line of layout.lines) {
             const key = predictionKey(handId, point, line.id)
-            if (pending.has(key) || confirmedKeys.has(key) || line.resolvedNote === undefined) continue
+            const note = line.resolvedNote
+            if (pending.has(key) || confirmedKeys.has(key) || note === undefined) continue
             const crossing = crossingAfterLatest(history, line, layout.gesture)
             // UNCALIBRATED: PREDICT_HORIZON_MS is still the contract placeholder until hardware data exists.
             if (!crossing || crossing.seconds > PREDICT_HORIZON_MS / 1_000) continue
+            candidates.push({ line, note, crossing })
+          }
+          candidates.sort((first, second) => first.crossing.seconds - second.crossing.seconds)
 
+          const predictions = layout.gesture === 'strum' ? candidates.slice(0, 1) : candidates
+          for (const { line, note, crossing } of predictions) {
+            const key = predictionKey(handId, point, line.id)
             const id = options.id()
             const predictedTime = frame.time + crossing.seconds
             const emittedAt = options.now()
@@ -282,7 +303,7 @@ export function createPredictor(options: PredictorOptions): Predictor {
               point,
               line,
               instrument: layout.id,
-              note: line.resolvedNote,
+              note,
               velocity: velocity(crossing.speed),
               predictedTime,
               predictedStart: Math.max(predictedTime, emittedAt),
@@ -293,7 +314,7 @@ export function createPredictor(options: PredictorOptions): Predictor {
               options.emitNote({
                 id,
                 instrument: layout.id,
-                note: line.resolvedNote,
+                note,
                 velocity: prediction.velocity,
                 time: predictedTime,
                 source: 'gesture',

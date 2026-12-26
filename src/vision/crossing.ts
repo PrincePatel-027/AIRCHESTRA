@@ -105,7 +105,7 @@ export function createCrossingDetector(): CrossingDetector {
           }
         }
       }
-      return events
+      return events.sort((first, second) => first.time - second.time)
     },
     reset() {
       identities.reset()
