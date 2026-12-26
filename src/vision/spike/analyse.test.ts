@@ -64,12 +64,12 @@ describe('analyseSpike', () => {
     const tap = new Float32Array([0.9, -0.45, 0.2])
     for (const time of tapTimes) add(signal, sampleRate, time, tap)
 
-    const clickTimes = [0.53, 1.48, 2.5, 4.3, 4.7, 5.6]
+    const clickTimes = [0.528, 1.48, 2.5, 4.3, 4.7, 5.6]
     const click = createSpikeClick(sampleRate)
     for (const time of clickTimes) add(signal, sampleRate, time, click)
 
     const csvRows = [
-      csvRow(0, 0.025, 1_000),
+      csvRow(0, 0.023, 1_000),
       csvRow(1, -0.025),
       csvRow(2, -0.005, 1_200),
       csvRow(3, 0, 1_300),
@@ -82,7 +82,7 @@ describe('analyseSpike', () => {
     expect(analysis.tapOnsets).toHaveLength(5)
     expect(analysis.pairing.matches).toHaveLength(3)
     const delays = analysis.pairing.matches.map((match) => match.errorMs)
-    expect(delays[0]).toBeCloseTo(30, 0)
+    expect(delays[0]).toBeCloseTo(28, 0)
     expect(delays[1]).toBeCloseTo(-20, 0)
     expect(delays[2]).toBeCloseTo(0, 0)
     expect(analysis.unmatchedReferences).toBe(1)
