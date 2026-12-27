@@ -23,8 +23,7 @@ class FakeVideoFrames {
 
   fire(now: number, metadata: VideoFrameCallbackMetadata): void {
     const entry = this.callbacks.entries().next().value as
-      | [number, VideoFrameRequestCallback]
-      | undefined
+      [number, VideoFrameRequestCallback] | undefined
     if (!entry) return
     this.callbacks.delete(entry[0])
     entry[1](now, metadata)
@@ -213,4 +212,25 @@ describe('startVisionTracker', () => {
     expect(fakeVideo.cancelled).toHaveLength(1)
     expect(fakeLandmarker.close).toHaveBeenCalledTimes(1)
   })
+})
+it('keeps mirrored raw detections for opt-in replay while live gestures receive one track', () => {
+  const fake = new FakeVideoFrames(),
+    data = result()
+  data.landmarks.push(data.landmarks[0])
+  data.handedness.push(result('Right').handedness[0])
+  const live: HandFrame[] = [],
+    recorded: HandFrame[] = []
+  const stop = startVisionTracker({
+    video: fake as unknown as HTMLVideoElement,
+    ctx: audioContext(),
+    landmarker: landmarker(data),
+    emitVisionStats: () => {},
+    emitHandFrame: (f) => live.push(f),
+    onRecordedFrame: (f) => recorded.push(f),
+  })
+  fake.fire(100, metadata(1200))
+  expect(live[0].hands).toHaveLength(1)
+  expect(recorded[0].hands.map((h) => h.handedness)).toEqual(['Right', 'Left'])
+  expect(recorded[0].hands[1].landmarks[0].x).toBe(0.75)
+  stop()
 })

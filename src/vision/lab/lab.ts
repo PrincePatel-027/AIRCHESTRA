@@ -17,7 +17,7 @@ import { createLabChecks } from './checks'
 import { createTrackingReadout, type TrackingReadout } from './tracking'
 import { drawHands } from './overlay'
 import { BAND_HALF_HEIGHT, type FingerView } from '../gestures/keys'
-import { createHandLandmarker } from '../index'
+import { createHandLandmarker } from '../landmarker'
 import { resolveInstrumentLayout } from '../layouts'
 import { TRACK_RESET_MS } from '../hands'
 import { startVisionTracker } from '../tracker'
@@ -94,6 +94,7 @@ function targetName(note: number, selected: PlayableInstrumentId = instrument) {
     return 'Chord ' + (guitar.rects.find((rect) => rect.degree === note)?.label ?? String(note))
   }
   if (selected === 'sitar') {
+    if (note === fretNote(-1)) return 'Open · ' + nameOf(note)
     for (let position = 0; position < FRET_COUNT; position++)
       if (fretNote(position) === note) return `Fret ${position + 1} · ${nameOf(note)}`
   }
@@ -148,7 +149,11 @@ function renderTrial(note?: string) {
     get('result').textContent = note
     return
   }
-  if (view.target === undefined) return
+  if (view.target === undefined) {
+    if (view.phase === 'idle' && view.interrupted)
+      get('result').textContent = 'Test cancelled before recording. Any saved report is unchanged.'
+    return
+  }
   const report = tapTrial.report()
   const selected = report && !pending && !running ? report.instrument : instrument
   const targetLabelText = targetName(view.target, selected)
@@ -180,7 +185,12 @@ function renderTrial(note?: string) {
         'Recording ' + targetLabelText + '. ' + formatCounts(selected) + '.'
     else if (view.phase === 'finished')
       get('result').textContent =
-        formatCounts(selected, report?.counts) + ' on ' + targetLabelText + '.'
+        formatCounts(selected, report?.counts) +
+        '. Target ' +
+        targetLabelText +
+        ' · ' +
+        tapTrial.summary() +
+        '.'
     else if (view.phase === 'interrupted')
       get('result').textContent =
         'Test interrupted: ' +
@@ -211,7 +221,9 @@ function renderTrial(note?: string) {
   if (pending)
     get('result').textContent =
       (view.phase === 'ready' ? 'Ready. ' : 'Preparing. ') +
-      'Rest your hands, then tap ' +
+      (selected === 'keys'
+        ? 'Rest your hands, then tap '
+        : 'Hold still above a pad until recording starts, then tap ') +
       targetLabelText +
       ' ' +
       INTENDED_TAPS +
@@ -251,7 +263,7 @@ reportButton.onclick = () => {
     new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }),
   )
   link.click()
-  URL.revokeObjectURL(link.href)
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }
 const save = get<HTMLButtonElement>('save')
 const log: string[] = []
@@ -265,7 +277,7 @@ save.onclick = () => {
   link.download = 'airchestra-keys.csv'
   link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }))
   link.click()
-  URL.revokeObjectURL(link.href)
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }
 
 function refresh() {
@@ -290,27 +302,31 @@ function unlock() {
   return audio
 }
 // Standalone diagnostic tones. No access to other lanes or their sample assets.
+const pianoWaves = new WeakMap<AudioContext, PeriodicWave>()
 function play(id: string, note: number, velocity: number) {
   release(id)
   const ctx = audio!
   const tone = ctx.createOscillator(),
     gain = ctx.createGain()
+  let filter: BiquadFilterNode | undefined
   const piano = sound.value === 'piano'
   if (piano) {
     // One oscillator per voice. A velocity-dependent attack loses high harmonics as it decays.
-    tone.setPeriodicWave(
+    const wave =
+      pianoWaves.get(ctx) ??
       ctx.createPeriodicWave(
         new Float32Array(9),
         new Float32Array([0, 1, 0.5, 0.24, 0.14, 0.09, 0.055, 0.04, 0.02]),
-      ),
-    )
+      )
+    pianoWaves.set(ctx, wave)
+    tone.setPeriodicWave(wave)
   } else tone.type = 'triangle'
   tone.frequency.value = 440 * 2 ** ((note - 69) / 12)
   const t = ctx.currentTime
   gain.gain.setValueAtTime(0, t)
   gain.gain.linearRampToValueAtTime(0.065 * velocity, t + (piano ? 0.003 : 0.008))
   if (piano) {
-    const filter = ctx.createBiquadFilter()
+    filter = ctx.createBiquadFilter()
     filter.type = 'lowpass'
     filter.frequency.setValueAtTime(2600 + velocity * 5600, t)
     filter.frequency.exponentialRampToValueAtTime(1350, t + 0.38)
@@ -321,6 +337,7 @@ function play(id: string, note: number, velocity: number) {
   gain.connect(ctx.destination)
   tone.onended = () => {
     tone.disconnect()
+    filter?.disconnect()
     gain.disconnect()
   }
   tone.start(t)
@@ -337,14 +354,18 @@ function release(id: string) {
   voices.delete(id)
   refresh()
 }
-function finishStrike(id: string, time: number) {
+function finishStrike(id: string, time: number, fading = false) {
   const voice = strikeVoices.get(id)
   if (!voice) return
   strikeVoices.delete(id)
-  voice.tone.onended = null
-  voice.cleanup?.()
-  voice.tone.disconnect()
-  voice.gain.disconnect()
+  const disconnect = () => {
+    voice.tone.onended = null
+    voice.cleanup?.()
+    voice.tone.disconnect()
+    voice.gain.disconnect()
+  }
+  if (fading) voice.tone.onended = disconnect
+  else disconnect()
   logEvent('off', id, time, voice.note)
   if (tapTrial.noteOff({ id, time })) renderTrial()
   refresh()
@@ -433,7 +454,7 @@ function stopStrike(id: string, time: number) {
   voice.gain.gain.cancelAndHoldAtTime(now)
   voice.gain.gain.linearRampToValueAtTime(0, now + 0.02)
   voice.tone.stop(now + 0.025)
-  finishStrike(id, time)
+  finishStrike(id, time, true)
 }
 function playGuitar(id: string, note: number, velocity: number) {
   const ctx = audio!
@@ -554,6 +575,10 @@ function populateTargets() {
     }
     targetKind.textContent = 'Target chord'
   } else if (instrument === 'sitar') {
+    const open = document.createElement('option')
+    open.value = String(fretNote(-1))
+    open.textContent = targetName(fretNote(-1))
+    target.append(open)
     for (let position = 0; position < FRET_COUNT; position++) {
       const note = fretNote(position)
       const option = document.createElement('option')
@@ -942,6 +967,7 @@ button.onclick = async () => {
       landmarker: model,
       predict: false,
       emitHandFrame: (frame, tracks) => {
+        if (track.muted || document.hidden) return
         const trackedFrame = { ...frame, tracks }
         renderTracking(trackingReadout.push(frame, tracks))
         if (!measuring) {
@@ -958,7 +984,7 @@ button.onclick = async () => {
         drawHands(g, tracks)
         status.textContent = 'Fitting keyboard · notes paused'
         const reading = measuring(frame.time, tracks)
-        feedback.textContent = reading.message
+        if (feedback.textContent !== reading.message) feedback.textContent = reading.message
         if (!reading.done) return
         finishFit(reading.message)
         if (reading.center !== undefined && reading.travel !== undefined) {

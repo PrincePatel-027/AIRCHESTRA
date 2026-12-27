@@ -15,7 +15,13 @@ const mulberry32 = (seed: number) => () => {
   return ((value ^ (value >>> 14)) >>> 0) / 4_294_967_296
 }
 
-function add(signal: Float32Array, sampleRate: number, time: number, values: Float32Array, gain = 1) {
+function add(
+  signal: Float32Array,
+  sampleRate: number,
+  time: number,
+  values: Float32Array,
+  gain = 1,
+) {
   const start = Math.round(time * sampleRate)
   for (let index = 0; index < values.length && start + index < signal.length; index += 1) {
     signal[start + index] += values[index] * gain
@@ -60,10 +66,7 @@ describe('parseSpikeCsv', () => {
 
 describe('pairOnsets', () => {
   it('matches only mutually unique pairs and retains ambiguous and unmatched events', () => {
-    const paired = pairOnsets(
-      [0.5, 1.5, 2.5, 3.5, 4.5],
-      [0.53, 1.48, 2.5, 4.3, 4.7, 5.6],
-    )
+    const paired = pairOnsets([0.5, 1.5, 2.5, 3.5, 4.5], [0.53, 1.48, 2.5, 4.3, 4.7, 5.6])
 
     expect(paired.matches).toHaveLength(3)
     expect(paired.matches[0].errorMs).toBeCloseTo(30, 10)
@@ -118,4 +121,23 @@ describe('analyseSpike', () => {
     expect(analysis.frameLagMs.captureTime).toBeCloseTo(5, 0)
     expect(analysis.frameLagMs.presentationTime).toBeCloseTo(5, 0)
   })
+})
+it('rounds 30 ms stably and distinguishes the presentation timestamp from capture', () => {
+  const sampleRate = 16000,
+    samples = new Float32Array(sampleRate * 4)
+  const clickTemplate = createSpikeClick(sampleRate)
+  for (const t of [0.5, 1.5, 2.5]) {
+    add(samples, sampleRate, t, new Float32Array([0.9, -0.45, 0.2]))
+    add(samples, sampleRate, t + 0.03, clickTemplate)
+  }
+  const analysis = analyseSpike({
+    samples,
+    sampleRate,
+    clickTemplate,
+    csvRows: [0, 1, 2].map((i) => csvRow(i, 0.022, 990 + i * 100)),
+  })
+  expect(analysis.matched).toBe(3)
+  expect(analysis.predictHorizonMs).toBe(30)
+  expect(analysis.frameLagMs.captureTime).toBeCloseTo(8, 2)
+  expect(analysis.frameLagMs.presentationTime).toBeCloseTo(18, 2)
 })

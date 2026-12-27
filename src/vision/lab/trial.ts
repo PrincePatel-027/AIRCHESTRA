@@ -210,6 +210,7 @@ export function createTrialMachine(
     interrupt(reason: string, time: number) {
       if (phase === 'preparing' || phase === 'ready') {
         phase = 'idle'
+        interrupted = reason
         target = undefined
         restSince = undefined
         return true

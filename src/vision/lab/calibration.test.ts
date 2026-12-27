@@ -47,3 +47,11 @@ it('rejects a rigid hand moving down during fitting', () => {
     if (i === 40) expect(result.center).toBeUndefined()
   }
 })
+it('rejects two still hands that cannot share one playable keyboard band', () => {
+  const read = measureRest()
+  for (let i = 0; i < 40; i++) read(i / 20, [pose(1, 0.42), pose(2, 0.72)])
+  const result = read(2, [pose(1, 0.42), pose(2, 0.72)])
+  expect(result.done).toBe(true)
+  expect(result.center).toBeUndefined()
+  expect(result.message).toContain('same height')
+})

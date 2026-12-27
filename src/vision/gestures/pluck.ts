@@ -2,12 +2,14 @@ import { degreeToMidi } from '../../contracts/instruments'
 import type { HandFrame, NoteCancel, NoteEvent, NoteOff, PitchBend } from '../../contracts/types'
 import type { ResolvedInstrument } from '../layouts'
 
+const BEND_DEADBAND_ST = 0.05 // TECH_SPEC §6.6
 const SITAR_FRET_POSITIONS = 15
 const SITAR_OPEN_DEGREE = -7
 
 interface ActiveNote {
   id: string
   note: number
+  time: number
 }
 
 export interface PluckGestureOptions {
@@ -18,6 +20,7 @@ export interface PluckGestureOptions {
 export interface PluckGesture {
   resolve(frame: HandFrame, instrument: ResolvedInstrument): ResolvedInstrument
   noteOn(event: NoteEvent): void
+  confirm(id: string): void
   cancel(event: NoteCancel): void
   afterFrame(time: number): void
   leave(time: number): void
@@ -26,6 +29,12 @@ export interface PluckGesture {
 
 export function createPluckGesture(options: PluckGestureOptions): PluckGesture {
   let active: ActiveNote | undefined
+  const pending = new Map<string, ActiveNote>()
+  function activate(note: ActiveNote) {
+    if (active) options.emitOff({ id: active.id, time: Math.max(active.time, note.time) })
+    active = note
+    lastBend = undefined
+  }
   let currentPitch: number | undefined
   let lastBend: number | undefined
 
@@ -86,11 +95,18 @@ export function createPluckGesture(options: PluckGestureOptions): PluckGesture {
     },
     noteOn(event) {
       if (event.instrument !== 'sitar') return
-      if (active) options.emitOff({ id: active.id, time: event.time })
-      active = { id: event.id, note: event.note }
-      lastBend = undefined
+      // Only a confirmed replacement can release the previous sounding string.
+      if (event.predicted) pending.set(event.id, event)
+      else activate(event)
+    },
+    confirm(id) {
+      const next = pending.get(id)
+      if (!next) return
+      pending.delete(id)
+      activate(next)
     },
     cancel(event) {
+      if (pending.delete(event.id)) return
       if (active?.id !== event.id) return
       active = undefined
       lastBend = undefined
@@ -98,12 +114,12 @@ export function createPluckGesture(options: PluckGestureOptions): PluckGesture {
     afterFrame(time) {
       if (!active || currentPitch === undefined) return
       const semitones = currentPitch - active.note
-      if (semitones === lastBend) return
+      if (lastBend !== undefined && Math.abs(semitones - lastBend) < BEND_DEADBAND_ST) return
       options.emitBend({
         instrument: 'sitar',
         noteId: active.id,
         semitones,
-        time,
+        time: Math.max(time, active.time),
       })
       lastBend = semitones
     },
@@ -112,6 +128,7 @@ export function createPluckGesture(options: PluckGestureOptions): PluckGesture {
       this.reset()
     },
     reset() {
+      pending.clear()
       active = undefined
       currentPitch = undefined
       lastBend = undefined

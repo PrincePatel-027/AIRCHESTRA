@@ -44,13 +44,20 @@ export function createContinuousGesture(options: ContinuousGestureOptions): Cont
       const volumeRect = instrument.rects.find((rect) => rect.id === 'volume')
       if (!pitchRect || !volumeRect) return
 
-      const pitchHandedness = instrument.lineHand
-      const volumeHandedness = pitchHandedness === 'Right' ? 'Left' : 'Right'
-      const pitchPoint = frame.hands.find((hand) => hand.handedness === pitchHandedness)?.landmarks[
-        instrument.points[0]
-      ]
-      const volumePoint = frame.hands.find((hand) => hand.handedness === volumeHandedness)
-        ?.landmarks[instrument.points[0]]
+      const pitchRole = instrument.lineHand
+      const point = instrument.points[0]
+      let pitchHand = frame.hands.find((h) => h.handedness === pitchRole)
+      let volumeHand = frame.hands.find((h) => h.handedness !== pitchRole)
+      // A transient mislabel on entry can give both tracks the same role.
+      // Use the resolved (possibly mirrored) rectangles only in that case.
+      if (frame.hands.length === 2 && (!pitchHand || !volumeHand)) {
+        const center = (pitchRect.x0 + pitchRect.x1) / 2
+        const distance = (hand: HandFrame['hands'][number]) =>
+          Math.abs(hand.landmarks[point].x - center)
+        ;[pitchHand, volumeHand] = [...frame.hands].sort((a, b) => distance(a) - distance(b))
+      }
+      const pitchPoint = pitchHand?.landmarks[point]
+      const volumePoint = volumeHand?.landmarks[point]
 
       if (volumePoint && contains(volumeRect, volumePoint)) {
         volume = Math.max(
@@ -78,7 +85,7 @@ export function createContinuousGesture(options: ContinuousGestureOptions): Cont
         if (
           activeId &&
           lastPitchTime !== undefined &&
-          (frame.time - lastPitchTime) * 1_000 > TRACK_RESET_MS
+          (frame.time - lastPitchTime) * 1_000 >= TRACK_RESET_MS - 1e-9
         ) {
           stop(frame.time)
         }

@@ -1,9 +1,5 @@
-import {
-  FilesetResolver,
-  HandLandmarker,
-  type HandLandmarkerOptions,
-} from '@mediapipe/tasks-vision'
-
+import { createHandLandmarker } from './landmarker'
+export { createHandLandmarker } from './landmarker'
 import { DEFAULT_KEY, DEFAULT_SCALE, ENABLED_INSTRUMENTS } from '../contracts/constants'
 import { bus } from '../contracts/bus'
 import { INSTRUMENTS } from '../contracts/instruments'
@@ -17,25 +13,6 @@ import { attachPreview, offerKeysLab } from './lab/preview'
 if (import.meta.env.DEV && !import.meta.env.TEST && typeof document !== 'undefined') {
   const root = document.getElementById('app')
   if (root && !new URLSearchParams(location.search).has('bench')) offerKeysLab(root)
-}
-
-const modelAssetPath = '/models/hand_landmarker.task'
-const wasmPath = '/mediapipe/wasm'
-
-const options = (delegate: 'GPU' | 'CPU'): HandLandmarkerOptions => ({
-  baseOptions: { modelAssetPath, delegate },
-  runningMode: 'VIDEO',
-  numHands: 2,
-})
-
-export async function createHandLandmarker(): Promise<HandLandmarker> {
-  const fileset = await FilesetResolver.forVisionTasks(wasmPath, false)
-  try {
-    return await HandLandmarker.createFromOptions(fileset, options('GPU'))
-  } catch (error) {
-    console.error('HandLandmarker GPU delegate failed; retrying on CPU', error)
-    return HandLandmarker.createFromOptions(fileset, options('CPU'))
-  }
 }
 
 function recordInstrument(params: URLSearchParams): PlayableInstrumentId | undefined {
@@ -71,7 +48,7 @@ export function startVision(video: HTMLVideoElement, ctx: AudioContext): () => v
   }
 
   const params = new URLSearchParams(window.location.search)
-  const polyKeys = params.get('polykeys') === '1'
+  const polyKeys = import.meta.env.DEV && params.get('polykeys') === '1'
   const predict = !polyKeys && params.get('predict') !== '0'
   let nextNoteId = 1
   const engine = createVisionEngine({
@@ -86,7 +63,14 @@ export function startVision(video: HTMLVideoElement, ctx: AudioContext): () => v
     emitCancel: (event) => bus.emit('note:cancel', event),
     emitLog: (log) => bus.emit('hit:log', log),
   })
-  if (polyKeys) bus.emit('instrument:select', { instrument: 'keys' })
+  const track =
+    video.srcObject instanceof MediaStream ? video.srcObject.getVideoTracks()[0] : undefined
+  const onVisibility = () => {
+    if (document.hidden) engine.reset()
+  }
+  document.addEventListener('visibilitychange', onVisibility)
+  track?.addEventListener('mute', engine.reset)
+  track?.addEventListener('ended', engine.reset)
   const instrument = recordInstrument(params)
   const recorder = instrument
     ? createLandmarkRecorder({
@@ -119,6 +103,7 @@ export function startVision(video: HTMLVideoElement, ctx: AudioContext): () => v
         landmarker,
         predict,
         emitHandFrame: (frame, tracks) => {
+          if (document.hidden || track?.muted || track?.readyState === 'ended') return
           preview?.draw(tracks)
           bus.emit('hand:frame', frame)
           engine.push({ ...frame, tracks })
@@ -137,6 +122,9 @@ export function startVision(video: HTMLVideoElement, ctx: AudioContext): () => v
   return () => {
     if (stopped) return
     stopped = true
+    document.removeEventListener('visibilitychange', onVisibility)
+    track?.removeEventListener('mute', engine.reset)
+    track?.removeEventListener('ended', engine.reset)
     stopTracker?.()
     preview?.stop()
     engine.stop()

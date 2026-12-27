@@ -15,6 +15,9 @@ export interface VisionFrame extends HandFrame {
 }
 
 interface Track extends TrackedHand {
+  // Relabel only if the initial reading is contradicted consistently at acquisition.
+  samples: number
+  disagreements: number
   time: number
   x: number
   y: number
@@ -28,7 +31,7 @@ export interface HandIdentityTracker {
 
 // Require near-coincidence across the entire pose, including independent fingertips.
 // Two nearby palms by themselves are insufficient evidence for suppression.
-const DUPLICATE_LANDMARK_DISTANCE = 0.004
+const DUPLICATE_LANDMARK_DISTANCE = 0.008
 function duplicate(a: Hand, b: Hand) {
   return a.landmarks.every(
     (p, i) =>
@@ -98,9 +101,15 @@ export function createHandIdentityTracker(): HandIdentityTracker {
         const old = match[i]
         const dt = old ? time - old.time : 0
         const velocity = (delta: number) => Math.max(-6, Math.min(6, delta / dt))
+        const samples = (old?.samples ?? 0) + 1
+        const disagreements =
+          old && old.hand.handedness !== hand.handedness ? old.disagreements + 1 : 0
+        const correctInitial = samples === 4 && disagreements === 3
         return {
+          samples,
+          disagreements,
           id: old?.id ?? nextId++,
-          hand: old ? { ...hand, handedness: old.hand.handedness } : hand,
+          hand: old && !correctInitial ? { ...hand, handedness: old.hand.handedness } : hand,
           time,
           x,
           y,

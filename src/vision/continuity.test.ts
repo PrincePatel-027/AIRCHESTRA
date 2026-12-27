@@ -1,3 +1,4 @@
+import { poseAt, withDuplicate } from './handPose.fixture'
 import { expect, it } from 'vitest'
 import { bus } from '../contracts/bus'
 import type { HandFrame, NoteCancel, NoteEvent } from '../contracts/types'
@@ -17,7 +18,7 @@ function trackedFrame(time: number, ...hands: HandFrame['hands']): VisionFrame {
   }
 }
 function closeTablaHands(leftY: number, rightY: number): HandFrame['hands'] {
-  return [hand(0.647, leftY, 'Left'), hand(0.653, rightY)]
+  return [poseAt(0.647, leftY, 'Left'), poseAt(0.653, rightY)]
 }
 function setup(predict = false) {
   const notes: NoteEvent[] = [],
@@ -139,3 +140,31 @@ for (const action of ['switch', 'stop', 'reset']) {
     expect(cancels).toHaveLength(1)
   })
 }
+it('plays a displaced duplicate as one strike', () => {
+  const { engine, notes } = setup()
+  try {
+    engine.push(frame(0, ...withDuplicate(0.64)))
+    engine.push(frame(0.05, ...withDuplicate(0.78)))
+    expect(notes.map((n) => n.note)).toEqual([62])
+  } finally {
+    engine.stop()
+  }
+})
+it.each([true, false])(
+  'keeps both strokes across one missing hand frame with prediction %s',
+  (predict) => {
+    const { engine, notes } = setup(predict)
+    try {
+      for (let i = 5; i <= 18; i++) {
+        const t = i / 30,
+          offset = (i - 15.5) * 0.05
+        const a = poseAt(0.38, 0.74 + offset, 'Left'),
+          b = poseAt(0.58, 0.7 + offset)
+        engine.push(frame(t, ...(i === 15 ? [a] : [b, a])))
+      }
+      expect(notes.map((n) => n.note).sort()).toEqual([62, 64])
+    } finally {
+      engine.stop()
+    }
+  },
+)

@@ -6,6 +6,7 @@ export const TAP_THRESHOLD_MULTIPLIER = 8
 
 export interface SpikeCsvRow {
   tap: number
+  timeSource?: 'captureTime' | 'presentationTime'
   captureTime?: number
   presentationTime: number
   confirmedTime: number
@@ -93,9 +94,7 @@ export function createSpikeClick(sampleRate: number): Float32Array {
     const remaining = duration - time
     const attack = time < edgeDuration ? 0.5 * (1 - Math.cos((Math.PI * time) / edgeDuration)) : 1
     const release =
-      remaining < edgeDuration
-        ? 0.5 * (1 - Math.cos((Math.PI * remaining) / edgeDuration))
-        : 1
+      remaining < edgeDuration ? 0.5 * (1 - Math.cos((Math.PI * remaining) / edgeDuration)) : 1
     const phase = 2 * Math.PI * (startFrequency * time + 0.5 * sweep * time * time)
     output[index] = 0.8 * attack * release * Math.sin(phase)
   }
@@ -138,7 +137,8 @@ export function detectClickOnsets(
     const current = coarse[index]
     const previous = coarse[index - 1]?.score ?? Number.NEGATIVE_INFINITY
     const next = coarse[index + 1]?.score ?? Number.NEGATIVE_INFINITY
-    if (current.score < minimumCorrelation || current.score < previous || current.score < next) continue
+    if (current.score < minimumCorrelation || current.score < previous || current.score < next)
+      continue
 
     let bestIndex = current.index
     let bestScore = current.score
@@ -157,7 +157,8 @@ export function detectClickOnsets(
   const minimumDistance = Math.round((minimumIoiMs / 1_000) * sampleRate)
   const accepted: { index: number; score: number }[] = []
   for (const candidate of [...candidates].sort((a, b) => b.score - a.score)) {
-    if (accepted.some((onset) => Math.abs(onset.index - candidate.index) < minimumDistance)) continue
+    if (accepted.some((onset) => Math.abs(onset.index - candidate.index) < minimumDistance))
+      continue
     accepted.push(candidate)
   }
 
@@ -168,7 +169,8 @@ export function detectClickOnsets(
       const center = candidate.score
       const right = correlationAt(signal, template, candidate.index + 1)
       const denominator = left - 2 * center + right
-      const offset = denominator === 0 ? 0 : Math.max(-1, Math.min(1, 0.5 * (left - right) / denominator))
+      const offset =
+        denominator === 0 ? 0 : Math.max(-1, Math.min(1, (0.5 * (left - right)) / denominator))
       return { time: (candidate.index + offset) / sampleRate, score: candidate.score }
     })
 }
@@ -326,9 +328,8 @@ export function analyseSpike(input: AnalyseSpikeInput): SpikeAnalysis {
   )
   const errors = pairing.matches.map((match) => match.errorMs)
   const p95 = nearestRank(errors, 0.95)
-  const stableP95 = p95 === null ? null : Math.round(p95 * 1_000_000_000) / 1_000_000_000
-  const predictHorizonMs =
-    stableP95 === null ? null : Math.max(0, Math.ceil(stableP95 / 5) * 5)
+  const stableP95 = p95 === null ? null : Math.round(p95 * 1_000) / 1_000
+  const predictHorizonMs = stableP95 === null ? null : Math.max(0, Math.ceil(stableP95 / 5) * 5)
   const captureLags: number[] = []
   const presentationLags: number[] = []
 
@@ -336,8 +337,13 @@ export function analyseSpike(input: AnalyseSpikeInput): SpikeAnalysis {
     for (const match of pairing.matches) {
       const row = input.csvRows[match.soundIndex]
       const lagMs = match.errorMs - 1_000 * (row.clickStart - row.confirmedTime)
-      presentationLags.push(lagMs)
-      if (row.captureTime !== undefined) captureLags.push(lagMs)
+      if (row.captureTime === undefined) presentationLags.push(lagMs)
+      else {
+        const delta = row.presentationTime - row.captureTime
+        const captured = row.timeSource === 'presentationTime' ? lagMs - delta : lagMs
+        captureLags.push(captured)
+        presentationLags.push(captured + delta)
+      }
     }
   }
 
@@ -372,6 +378,11 @@ export function parseSpikeCsv(csv: string): SpikeCsvRow[] {
     const value = (name: string) => values[headers.indexOf(name)] ?? ''
     return {
       tap: Number(value('tap')),
+      ...(value('timeSource') === 'presentationTime'
+        ? { timeSource: 'presentationTime' as const }
+        : value('timeSource') === 'captureTime'
+          ? { timeSource: 'captureTime' as const }
+          : {}),
       ...(value('captureTime') === '' ? {} : { captureTime: Number(value('captureTime')) }),
       presentationTime: Number(value('presentationTime')),
       confirmedTime: Number(value('confirmedTime')),
@@ -381,9 +392,7 @@ export function parseSpikeCsv(csv: string): SpikeCsvRow[] {
       ...(value('confirmToClickMs') === ''
         ? {}
         : { confirmToClickMs: Number(value('confirmToClickMs')) }),
-      ...(value('delegate') === ''
-        ? {}
-        : { delegate: value('delegate') as 'GPU' | 'CPU' }),
+      ...(value('delegate') === '' ? {} : { delegate: value('delegate') as 'GPU' | 'CPU' }),
       outputLatency: Number(value('outputLatency')),
       baseLatency: Number(value('baseLatency')),
     }

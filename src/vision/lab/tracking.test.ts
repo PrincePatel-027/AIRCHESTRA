@@ -51,3 +51,12 @@ it('counts a dropped hand frame and a later track reset inside five seconds', ()
   expect(pruned.right.droppedFrames).toBe(0)
   expect(pruned.right.resets).toBe(0)
 })
+it('keeps visible ids in separate slots even when both tracks have the same label', () => {
+  const r = createTrackingReadout()
+  push(r, 0, [tracked(1, 'Left'), tracked(2, 'Right')])
+  for (let i = 1; i <= 5; i++) {
+    const view = push(r, i * 0.04, [tracked(3, 'Left'), tracked(1, 'Left')])
+    expect(view.left).toMatchObject({ id: 1, droppedFrames: 0, resets: 0 })
+    expect(view.right).toMatchObject({ id: 3, droppedFrames: 0, resets: 1 })
+  }
+})

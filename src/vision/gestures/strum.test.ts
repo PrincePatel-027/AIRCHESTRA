@@ -17,11 +17,7 @@ function rect(id: string): Rect {
   return guitar.rects.find((candidate) => candidate.id === id)!
 }
 
-function hand(
-  handedness: 'Left' | 'Right',
-  x: number,
-  y: number,
-): HandFrame['hands'][number] {
+function hand(handedness: 'Left' | 'Right', x: number, y: number): HandFrame['hands'][number] {
   return {
     handedness,
     score: 0.95,
@@ -107,10 +103,7 @@ function harness(mirrorHands: boolean, predict = false) {
   }
 }
 
-function expectOneStrum(
-  test: ReturnType<typeof harness>,
-  expectedNotes: readonly number[],
-): void {
+function expectOneStrum(test: ReturnType<typeof harness>, expectedNotes: readonly number[]): void {
   expect(test.notes.map((event) => event.note)).toEqual(expectedNotes)
   expect(new Set(test.notes.map((event) => event.id)).size).toBe(6)
   expect(test.notes.map((event) => event.time)).toEqual(
@@ -191,3 +184,18 @@ describe('guitar strum', () => {
     expectOneStrum(mirrored, chord.notes)
   })
 })
+it.each(['down', 'up'] as const)(
+  'does not predict a return after a %s strum followed by a hold',
+  (direction) => {
+    const test = harness(false, true)
+    const frames = strumStream(rect('chord1'), direction)
+    const last = frames.at(-1)!
+    for (let i = 1; i <= 8; i++) frames.push({ ...last, time: last.time + 0.04 * i })
+    test.push(frames)
+    expectOneStrum(
+      test,
+      direction === 'down' ? chordCases[0].notes : [...chordCases[0].notes].reverse(),
+    )
+    expect(test.notes.filter((n) => n.predicted).length).toBeGreaterThan(1)
+  },
+)

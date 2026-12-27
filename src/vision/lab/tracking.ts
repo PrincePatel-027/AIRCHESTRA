@@ -40,19 +40,21 @@ export function createTrackingReadout() {
     }
   }
 
-  const snapshot = (frame: HandFrame, tracks: TrackedHand[]): TrackingReadout => {
-    const visible = (handedness: Handedness) =>
-      tracks.find((track) => track.hand.handedness === handedness)?.id
+  const snapshot = (
+    frame: HandFrame,
+    tracks: TrackedHand[],
+    slots: Partial<Record<Handedness, number>>,
+  ): TrackingReadout => {
     return {
       hands: frame.hands.length,
       ids: tracks.map(({ id }) => id).sort((first, second) => first - second),
       left: {
-        id: visible('Left'),
+        id: slots.Left,
         droppedFrames: states.Left.droppedAt.length,
         resets: states.Left.resetAt.length,
       },
       right: {
-        id: visible('Right'),
+        id: slots.Right,
         droppedFrames: states.Right.droppedAt.length,
         resets: states.Right.resetAt.length,
       },
@@ -62,9 +64,23 @@ export function createTrackingReadout() {
   return {
     push(frame: HandFrame, tracks: TrackedHand[]) {
       prune(frame.time)
+      // Reserve known IDs before assigning new hands. Labels are only hints.
+      const slots: Partial<Record<Handedness, number>> = {}
+      for (const side of ['Left', 'Right'] as const) {
+        const known = tracks.find((t) => t.id === states[side].lastId)
+        if (known) slots[side] = known.id
+      }
+      for (const t of [...tracks].sort((a, b) => a.hand.landmarks[8].x - b.hand.landmarks[8].x)) {
+        if (Object.values(slots).includes(t.id)) continue
+        const same = tracks.length === 2 && tracks[0].hand.handedness === tracks[1].hand.handedness
+        const preferred = same ? 'Left' : t.hand.handedness
+        slots[
+          slots[preferred] === undefined ? preferred : preferred === 'Left' ? 'Right' : 'Left'
+        ] = t.id
+      }
       for (const handedness of ['Left', 'Right'] as const) {
         const state = states[handedness]
-        const visible = tracks.find((track) => track.hand.handedness === handedness)
+        const visible = tracks.find((track) => track.id === slots[handedness])
         if (!visible) {
           if (state.lastSeen !== undefined) {
             state.droppedAt.push(frame.time)
@@ -84,7 +100,7 @@ export function createTrackingReadout() {
         state.lastId = visible.id
         state.lastSeen = frame.time
       }
-      return snapshot(frame, tracks)
+      return snapshot(frame, tracks, slots)
     },
     reset() {
       for (const state of Object.values(states)) {

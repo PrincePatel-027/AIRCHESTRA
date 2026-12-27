@@ -7,7 +7,7 @@ import {
 import { perfToAudio } from '../../contracts/clock'
 import { CAMERA_HEIGHT, CAMERA_WIDTH, TARGET_FPS } from '../../contracts/constants'
 import type { HandFrame } from '../../contracts/types'
-import { createHandIdentityTracker } from '../hands'
+import { createHandIdentityTracker, expired } from '../hands'
 import { analyseSpike, createSpikeClick, decodePcm16MonoWav, parseSpikeCsv } from './analyse'
 
 interface PreviousPoint {
@@ -19,6 +19,7 @@ interface PreviousPoint {
 
 interface CsvRow {
   tap: number
+  timeSource: HandFrame['timeSource']
   captureTime?: number
   presentationTime: number
   confirmedTime: number
@@ -160,7 +161,8 @@ function startFrameLoop(
     })
 
     const tracked = handIdentities.update(hands, timeMs / 1000)
-    for (const id of previous.keys()) if (!tracked.some((t) => t.id === id)) previous.delete(id)
+    for (const [id, prior] of previous)
+      if (expired(timeMs / 1000, prior.timeMs / 1000)) previous.delete(id)
     for (const { id, hand } of tracked) {
       const point = hand.landmarks[8]
       if (!point) continue
@@ -179,6 +181,7 @@ function startFrameLoop(
           const clickStart = startClick(ctx, click)
           rows.push({
             tap: rows.length,
+            timeSource: source,
             ...(metadata.captureTime === undefined ? {} : { captureTime: metadata.captureTime }),
             presentationTime: metadata.presentationTime,
             confirmedTime,
@@ -212,7 +215,7 @@ function startFrameLoop(
 
 function csv(): string {
   const header =
-    'tap,captureTime,presentationTime,confirmedTime,clickStart,frameWaitMs,detectMs,confirmToClickMs,delegate,outputLatency,baseLatency'
+    'tap,captureTime,presentationTime,confirmedTime,clickStart,frameWaitMs,detectMs,confirmToClickMs,delegate,outputLatency,baseLatency,timeSource'
   const body = rows.map((row) =>
     [
       row.tap,
@@ -226,6 +229,7 @@ function csv(): string {
       row.delegate,
       row.outputLatency,
       row.baseLatency,
+      row.timeSource,
     ].join(','),
   )
   return [header, ...body].join('\n')

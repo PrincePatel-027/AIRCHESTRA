@@ -22,11 +22,7 @@ function fretX(position: number, rect: Rect = fret): number {
   return rect.x0 + ((position + 0.5) * (rect.x1 - rect.x0)) / 15
 }
 
-function hand(
-  handedness: 'Left' | 'Right',
-  x: number,
-  y: number,
-): HandFrame['hands'][number] {
+function hand(handedness: 'Left' | 'Right', x: number, y: number): HandFrame['hands'][number] {
   return {
     handedness,
     score: 0.95,
@@ -34,12 +30,7 @@ function hand(
   }
 }
 
-function frame(
-  time: number,
-  pluckY: number,
-  fretPositionX: number,
-  flipped = false,
-): HandFrame {
+function frame(time: number, pluckY: number, fretPositionX: number, flipped = false): HandFrame {
   return {
     time,
     timeSource: 'captureTime',
@@ -70,12 +61,7 @@ function mirrorStream(frames: readonly HandFrame[]): HandFrame[] {
   }))
 }
 
-function harness(
-  mirrorHands: boolean,
-  key: Key = 'C',
-  scale: Scale = 'major',
-  predict = false,
-) {
+function harness(mirrorHands: boolean, key: Key = 'C', scale: Scale = 'major', predict = false) {
   const notes: NoteEvent[] = []
   const offs: NoteOff[] = []
   const bends: PitchBend[] = []
@@ -273,4 +259,59 @@ describe('sitar pluck and meend', () => {
     }
     expect(normal.bends.length).toBeGreaterThan(0)
   })
+})
+it('keeps the sounding note through a cancelled prediction and releases it on confirmation', () => {
+  const offs: NoteOff[] = [],
+    bends: PitchBend[] = []
+  const gesture = createPluckGesture({
+    emitOff: (e) => offs.push(e),
+    emitBend: (e) => bends.push(e),
+  })
+  const layout = resolveInstrumentLayout('sitar', 'C', 'major', false)
+  const first: NoteEvent = {
+    instrument: 'sitar',
+    id: 'a',
+    time: 0,
+    note: 60,
+    velocity: 0.8,
+    source: 'gesture',
+  }
+  gesture.resolve(frame(0, 0.69, fretX(7)), layout)
+  gesture.noteOn(first)
+  gesture.afterFrame(0)
+  gesture.noteOn({ ...first, id: 'b', time: 0.15, predicted: true })
+  gesture.cancel({ id: 'b', time: 0.2 })
+  gesture.resolve(frame(0.21, 0.69, fretX(8)), layout)
+  gesture.afterFrame(0.21)
+  expect(offs).toEqual([])
+  expect(bends.at(-1)?.noteId).toBe('a')
+  gesture.noteOn({ ...first, id: 'c', time: 0.32, predicted: true })
+  expect(offs).toEqual([])
+  gesture.confirm('c')
+  gesture.afterFrame(0.31)
+  expect(offs).toEqual([{ id: 'a', time: 0.32 }])
+  expect(bends.at(-1)).toMatchObject({ noteId: 'c', time: 0.32 })
+})
+it('does not let a stopped-short predicted return cut the confirmed pluck in the engine', () => {
+  const t = harness(false, 'C', 'major', true)
+  const ys = [
+    0.38,
+    0.44,
+    0.5,
+    0.56,
+    0.62,
+    0.69,
+    0.73,
+    0.77,
+    0.81,
+    0.77,
+    0.73,
+    0.69,
+    ...Array(12).fill(0.665),
+  ]
+  t.push(ys.map((y, i) => frame(i / 30, y, fretX(i > 16 ? 8 : 7))))
+  expect(t.logs.some((l) => l.outcome === 'hit')).toBe(true)
+  expect(t.cancels.length).toBeGreaterThan(0)
+  expect(t.offs).toEqual([])
+  expect(t.bends.at(-1)?.noteId).toBe(t.notes[0].id)
 })

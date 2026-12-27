@@ -1,6 +1,6 @@
 import { GHOST_WINDOW_MS, PREDICT_HISTORY_MS, PREDICT_HORIZON_MS } from '../contracts/constants'
 import type { HitLog, NoteCancel, NoteEvent } from '../contracts/types'
-import type { CrossingEvent } from './crossing'
+import { velocity, CROSSING_SPEED_FLOOR, type CrossingEvent } from './crossing'
 import { createHandIdentityTracker, expired, type VisionFrame } from './hands'
 import type { ResolvedInstrument, ResolvedLine } from './layouts'
 
@@ -15,6 +15,7 @@ interface MotionSample {
 
 interface PendingPrediction {
   key: string
+  direction: CrossingEvent['direction']
   pointKey: string
   id: string
   handId: number
@@ -41,8 +42,6 @@ export interface Predictor {
   push(frame: VisionFrame, layout: ResolvedInstrument, crossings: readonly CrossingEvent[]): void
   reset(): void
 }
-
-const velocity = (speed: number) => 0.1 + 0.9 * Math.max(0, Math.min(1, (speed - 0.6) / (3 - 0.6)))
 
 function solve3(matrix: number[][], values: number[]): [number, number, number] | null {
   const rows = matrix.map((row, index) => [...row, values[index]])
@@ -114,6 +113,13 @@ function crossingAfterLatest(
   const xFit = fitX(samples)
   if (!yFit || !xFit) return null
   const [position, slope, acceleration] = yFit
+  // A decelerating sweep can fit a parabola that returns through a string.
+  // Only predict a crossing the last observed movement is approaching.
+  const latest = samples.at(-1)!
+  const direction = Math.sign(line.y - latest.y)
+  let first = samples.length - 1
+  while (first > 0 && direction * (samples[first].y - samples[first - 1].y) > 0) first--
+  if ((latest.time - samples[first].time) * 1000 + 1e-9 < PREDICT_MIN_APPROACH_MS) return null
   const offset = position - line.y
   let roots: number[]
   if (Math.abs(acceleration) < 1e-9) {
@@ -128,9 +134,9 @@ function crossingAfterLatest(
   const seconds = roots.filter((root) => root > 0).sort((a, b) => a - b)[0]
   if (seconds === undefined) return null
   const signedSpeed = slope + acceleration * seconds
-  if (gesture === 'strike' && signedSpeed <= 0) return null
+  if (signedSpeed * direction <= 0 || (gesture === 'strike' && signedSpeed <= 0)) return null
   const speed = Math.abs(signedSpeed)
-  if (speed < 0.6) return null
+  if (speed < CROSSING_SPEED_FLOOR) return null
   const x = xFit[0] + xFit[1] * seconds
   if (x < line.x0 || x >= line.x1) return null
   return { seconds, speed, x }
@@ -179,7 +185,11 @@ export function createPredictor(options: PredictorOptions): Predictor {
         }
 
         let prediction = pending.get(key)
-        if (prediction && crossing.time > prediction.predictedTime + GHOST_WINDOW_MS / 1_000) {
+        if (
+          prediction &&
+          (prediction.direction !== crossing.direction ||
+            crossing.time > prediction.predictedTime + GHOST_WINDOW_MS / 1_000)
+        ) {
           ghost(prediction, frame.time)
           prediction = undefined
         }
@@ -202,7 +212,7 @@ export function createPredictor(options: PredictorOptions): Predictor {
           options.emitLog({
             noteId: prediction.id,
             instrument: layout.id,
-            note,
+            note: prediction.emitted ? prediction.note : note,
             predict: options.predict,
             predictedTime: prediction.predictedTime,
             predictedStart: prediction.predictedStart,
@@ -211,7 +221,7 @@ export function createPredictor(options: PredictorOptions): Predictor {
             outcome: 'hit',
           })
           pending.delete(key)
-          histories.delete(point)
+          if (layout.gesture !== 'strum') histories.delete(point)
         } else {
           const id = options.id()
           options.emitNote({
@@ -231,7 +241,7 @@ export function createPredictor(options: PredictorOptions): Predictor {
             confirmedTime: crossing.time,
             outcome: 'missed-prediction',
           })
-          histories.delete(point)
+          if (layout.gesture !== 'strum') histories.delete(point)
         }
       }
 
@@ -292,6 +302,7 @@ export function createPredictor(options: PredictorOptions): Predictor {
             const emittedAt = options.now()
             const prediction: PendingPrediction = {
               key,
+              direction: landmark.y < line.y ? 'down' : 'up',
               pointKey: historyKey,
               id,
               handId,

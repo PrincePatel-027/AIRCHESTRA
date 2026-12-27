@@ -21,10 +21,7 @@ interface Point {
 const pitchRect = INSTRUMENTS.theremin.rects.find((rect) => rect.id === 'pitch')!
 const volumeRect = INSTRUMENTS.theremin.rects.find((rect) => rect.id === 'volume')!
 
-function hand(
-  handedness: 'Left' | 'Right',
-  point: Point,
-): HandFrame['hands'][number] {
+function hand(handedness: 'Left' | 'Right', point: Point): HandFrame['hands'][number] {
   return {
     handedness,
     score: 0.95,
@@ -109,8 +106,7 @@ describe('theremin continuous control', () => {
   for (const y of [pitchRect.y0, 0.5, pitchRect.y1 - 0.001]) {
     it(`maps pitch height ${y} to its continuous semitone offset`, () => {
       const test = harness(false)
-      const expected =
-        -12 + (24 * (pitchRect.y1 - y)) / (pitchRect.y1 - pitchRect.y0)
+      const expected = -12 + (24 * (pitchRect.y1 - y)) / (pitchRect.y1 - pitchRect.y0)
 
       test.push([frame(0, pitchPoint(pitchX, y), volumePoint(0.5))])
 
@@ -145,11 +141,7 @@ describe('theremin continuous control', () => {
     const test = harness(false)
     const xValues = [0.45, 0.49, 0.53, 0.57, 0.57, 0.53, 0.49, 0.45]
 
-    test.push(
-      xValues.map((x, index) =>
-        frame(index * 0.04, pitchPoint(x, 0.5), volumePoint(0.5)),
-      ),
-    )
+    test.push(xValues.map((x, index) => frame(index * 0.04, pitchPoint(x, 0.5), volumePoint(0.5))))
 
     expect(test.notes).toHaveLength(1)
     expect(test.offs).toHaveLength(1)
@@ -202,11 +194,7 @@ describe('theremin continuous control', () => {
     const pitchY = [0.5, 0.45, 0.35, 0.5, 0.6, 0.7, 0.75]
     const volumeY = [0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2]
     const recorded = x.map((pitchXValue, index) =>
-      frame(
-        index * 0.04,
-        pitchPoint(pitchXValue, pitchY[index]),
-        volumePoint(volumeY[index]),
-      ),
+      frame(index * 0.04, pitchPoint(pitchXValue, pitchY[index]), volumePoint(volumeY[index])),
     )
     const normal = harness(false)
     const mirrored = harness(true)
@@ -231,4 +219,30 @@ describe('theremin continuous control', () => {
     expect(normal.notes).toHaveLength(1)
     expect(normal.offs).toHaveLength(1)
   })
+})
+it.each(['Left', 'Right'] as const)('recovers when both hands arrive labelled %s', (label) => {
+  const test = harness(false),
+    reference = harness(false)
+  const poses = Array.from({ length: 6 }, (_, i) =>
+    frame(i / 30, pitchPoint(pitchX, 0.5 - 0.01 * i), volumePoint(0.4 + 0.02 * i)),
+  )
+  reference.push(poses)
+  test.push(
+    poses.map((f, i) =>
+      i ? f : { ...f, hands: f.hands.map((h) => ({ ...h, handedness: label })).reverse() },
+    ),
+  )
+  expect(test.notes).toEqual(reference.notes)
+  expect(test.bends).toEqual(reference.bends)
+  expect(test.controls).toEqual(reference.controls)
+  expect(test.offs).toEqual([])
+})
+it('releases at the 100ms loss boundary', () => {
+  const test = harness(false)
+  test.push([
+    frame(0, pitchPoint(pitchX, 0.5), undefined),
+    frame(0.099, undefined, undefined),
+    frame(0.1, undefined, undefined),
+  ])
+  expect(test.offs).toEqual([{ id: test.notes[0].id, time: 0.1 }])
 })

@@ -8,10 +8,10 @@ import type {
   PlayableInstrumentId,
 } from '../../contracts/types'
 import type { ResolvedInstrument } from '../layouts'
-import { FRET_COUNT } from './playable'
+import { fretAt } from './playable'
 import type { TrialCounts } from './trial'
 
-const SITAR_FRET_POSITIONS = 15
+const STRUM_GAP_SECONDS = 0.15
 const DIFFERENCE_EPSILON = 1e-9
 
 type StrumDirection = 'down' | 'up'
@@ -36,9 +36,10 @@ export function createLabChecks() {
   let guitarChord = '1'
   let guitarChordDegree = 0
   let guitarStrumDirection: StrumDirection | undefined
+  let groupVoicing = ''
   let guitarGroup: number[] = []
   let guitarGroupDirection: StrumDirection | undefined
-  let lastGuitarEvent: { index: number; time: number } | undefined
+  let lastGuitarEvent: number | undefined
   let strums = 0
   let chordSets = 0
   let stringsPerStrum: number[] = []
@@ -64,7 +65,7 @@ export function createLabChecks() {
     if (active && instrument === 'guitar') {
       strums++
       stringsPerStrum.push(guitarGroup.length)
-      if (guitarGroup.length === 6) chordSets++
+      if (guitarGroup.length === 6 && groupVoicing) chordSets++
     }
     guitarGroup = []
     guitarGroupDirection = undefined
@@ -85,51 +86,33 @@ export function createLabChecks() {
 
   function updateSitarFrame(frame: HandFrame, layout: ResolvedInstrument) {
     if (layout.lineHand === 'any') return
-    const fret = layout.rects.find((rect) => rect.id === 'fret')
     const fretHandedness = layout.lineHand === 'Right' ? 'Left' : 'Right'
     const point = frame.hands.find((hand) => hand.handedness === fretHandedness)?.landmarks[
       layout.points[0]
     ]
-    if (!fret || !point || !contains(fret, point)) {
-      sitarFret = 'open'
-      return
-    }
-    const positions = fret.x1 === 0.49 ? FRET_COUNT : SITAR_FRET_POSITIONS
-    const step = (fret.x1 - fret.x0) / positions
-    const distance = layout.lineHand === 'Right' ? point.x - fret.x0 : fret.x1 - point.x
-    sitarFret = Math.max(0, Math.min(positions - 1, Math.floor(distance / step)))
+    sitarFret = fretAt(layout, point) ?? 'open'
   }
 
   function guitarNote(event: NoteEvent, layout: ResolvedInstrument) {
     const index = layout.lines.findIndex((line) => line.resolvedNote === event.note)
     if (index < 0) return
-    if (lastGuitarEvent && event.time - lastGuitarEvent.time > 0.42) finishGuitarGroup()
-    if (
-      lastGuitarEvent?.index === index &&
-      event.time - lastGuitarEvent.time >= 0 &&
-      event.time - lastGuitarEvent.time < 0.05
-    )
-      return
-    lastGuitarEvent = { index, time: event.time }
-    if (guitarGroup.includes(index)) return
-    if (!guitarGroup.length) {
-      guitarGroup = [index]
-      return
-    }
-    const previous = guitarGroup.at(-1)!
-    const step = index - previous
-    if (guitarGroup.length === 1) {
-      if (Math.abs(step) !== 1) {
+    const previous = guitarGroup.at(-1)
+    if (previous !== undefined && lastGuitarEvent !== undefined) {
+      const gap = event.time - lastGuitarEvent
+      const direction = index > previous ? 'down' : 'up'
+      if (
+        gap > STRUM_GAP_SECONDS ||
+        gap < 0 ||
+        previous === index ||
+        (guitarGroupDirection && direction !== guitarGroupDirection)
+      )
         finishGuitarGroup()
-        guitarGroup = [index]
-        return
-      }
-      guitarGroupDirection = step > 0 ? 'down' : 'up'
-    } else if (step !== (guitarGroupDirection === 'down' ? 1 : -1)) {
-      finishGuitarGroup()
-      guitarGroup = [index]
-      return
+      else guitarGroupDirection = direction
     }
+    const voicing = layout.lines.map((l) => l.resolvedNote).join(',')
+    if (!guitarGroup.length) groupVoicing = voicing
+    else if (groupVoicing !== voicing) groupVoicing = ''
+    lastGuitarEvent = event.time
     guitarGroup.push(index)
     if (guitarGroup.length === layout.lines.length) finishGuitarGroup()
   }
@@ -196,16 +179,26 @@ export function createLabChecks() {
       }
     },
     noteOff(event: NoteOff) {
-      if (event.id === activeSitarId) activeSitarId = undefined
+      if (event.id === activeSitarId) {
+        activeSitarId = undefined
+        sitarBend = undefined
+      }
       if (event.id === activeThereminId) {
         activeThereminId = undefined
+        thereminPitch = undefined
         if (active && instrument === 'theremin') noteOffs++
       }
     },
     bend(event: PitchBend) {
       if (event.instrument === 'sitar' && event.noteId === activeSitarId) {
+        if (
+          active &&
+          instrument === 'sitar' &&
+          sitarBend !== undefined &&
+          Math.abs(event.semitones - sitarBend) > DIFFERENCE_EPSILON
+        )
+          bends++
         sitarBend = event.semitones
-        if (active && instrument === 'sitar') bends++
       }
       if (
         event.instrument === 'theremin' &&

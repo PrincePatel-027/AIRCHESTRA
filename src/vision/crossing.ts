@@ -30,8 +30,8 @@ export interface CrossingDetector {
   reset(): void
 }
 
-const velocity = (speed: number): Velocity =>
-  0.1 + 0.9 * Math.max(0, Math.min(1, (speed - 0.6) / (3 - 0.6)))
+export const velocity = (speed: number): Velocity =>
+  0.1 + 0.9 * Math.max(0, Math.min(1, (speed - CROSSING_SPEED_FLOOR) / (3 - CROSSING_SPEED_FLOOR)))
 
 export function createCrossingDetector(): CrossingDetector {
   const identities = createHandIdentityTracker()

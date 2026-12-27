@@ -162,3 +162,18 @@ describe('predictor', () => {
     expect(test.logs).toEqual([])
   })
 })
+it('clamps the logged start when a prediction falls behind the audio clock', () => {
+  const t = harness(true)
+  t.setNow(0.3)
+  for (const time of [0.05, 0.1, 0.125]) t.predictor.push(frame(time, 0.5 + time), layout, [])
+  t.predictor.push(frame(0.25, 0.75), layout, [confirmedCrossing()])
+  expect(t.logs[0].predictedStart).toBe(0.3)
+  expect(t.logs[0].predictedTime).toBeCloseTo(0.24)
+})
+it('does not confirm an attack against a crossing in the opposite direction', () => {
+  const t = harness(true)
+  t.approach()
+  t.predictor.push(frame(0.25, 0.73), layout, [{ ...confirmedCrossing(), direction: 'up' }])
+  expect(t.cancels.map((c) => c.id)).toEqual(['note-1'])
+  expect(t.logs.map((l) => l.outcome)).toEqual(['ghost', 'missed-prediction'])
+})

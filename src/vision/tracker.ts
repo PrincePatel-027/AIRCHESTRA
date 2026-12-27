@@ -103,14 +103,15 @@ export function startVisionTracker(options: VisionTrackerOptions): () => void {
     processedFrames += 1
 
     const time = perfToAudio(options.ctx, timestampMs)
-    const tracks = handIdentities.update(toHands(result), time)
+    const rawHands = toHands(result)
+    const tracks = handIdentities.update(rawHands, time)
     const frame: HandFrame = {
       time,
       timeSource,
       hands: tracks.map((tracked) => tracked.hand),
     }
     options.emitHandFrame(frame, tracks)
-    options.onRecordedFrame?.(frame, metadata)
+    options.onRecordedFrame?.({ ...frame, hands: rawHands }, metadata)
     emitStatsIfReady(callbackNow)
   }
 

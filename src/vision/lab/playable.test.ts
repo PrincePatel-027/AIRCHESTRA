@@ -145,3 +145,46 @@ describe('playable lab geometry', () => {
     expect(tracks.map((t) => t.hand.handedness)).toEqual(['Left', 'Left'])
   })
 })
+it.each([4.05, 4.95])('holds exact fret 5 pitch at position %s', (pos) => {
+  const h = harness('sitar')
+  const fret = hand(1, 0.04 + (0.45 * pos) / 7, 0.4)
+  h.push(fret, hand(2, 0.72, 0.5))
+  h.push(fret, hand(2, 0.72, 0.65))
+  h.push(fret, hand(2, 0.72, 0.65))
+  expect(h.notes[0].note).toBe(62)
+  expect(h.bends.at(-1)?.semitones).toBe(0)
+  h.push(fret, hand(2, 0.3, 0.65))
+  expect(h.offs).toEqual([{ id: h.notes[0].id, time: 0.16 }])
+})
+it('does not change volume when a pitch hand crosses to the left', () => {
+  const h = harness('theremin')
+  h.push(hand(1, 0.7, 0.5))
+  h.push(hand(1, 0.3, 0.2))
+  h.push(hand(1, 0.3, 0.2))
+  expect(h.offs).toEqual([{ id: h.notes[0].id, time: 0.08 }])
+  expect(h.controls.map((c) => c.value)).toEqual([0.8, 0.8, 0.8])
+})
+it('distinguishes open string from fret one', () => {
+  const h = harness('sitar')
+  h.push(hand(2, 0.7, 0.5))
+  h.push(hand(2, 0.7, 0.65))
+  h.push(hand(1, 0.06, 0.4), hand(2, 0.7, 0.5))
+  expect(h.notes.map((n) => n.note)).toEqual([53, 55])
+})
+it('does not retrigger a held theremin when an occupied pitch area gets a new track ID', () => {
+  const h = harness('theremin')
+  const push = (time: number, ...tracks: TrackedHand[]) =>
+    h.p.push(
+      { time, tracks, hands: tracks.map((t) => t.hand), timeSource: 'captureTime' },
+      h.layout,
+    )
+  push(0, hand(1, 0.73, 0.52))
+  push(0.15, hand(2, 0.73, 0.51))
+  push(0.2, hand(2, 0.73, 0.49))
+  expect(h.notes).toHaveLength(1)
+  expect(h.offs).toEqual([])
+  push(0.32)
+  expect(h.offs).toEqual([{ id: h.notes[0].id, time: 0.32 }])
+  push(0.38, hand(3, 0.73, 0.49))
+  expect(h.notes).toHaveLength(2)
+})

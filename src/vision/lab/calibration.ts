@@ -1,5 +1,5 @@
 import type { TrackedHand } from '../hands'
-import { TIPS } from '../gestures/keys'
+import { BAND_HALF_HEIGHT, TIPS } from '../gestures/keys'
 
 type Reading = { message: string; done: boolean; center?: number; travel?: number }
 function percentile(values: number[], q: number) {
@@ -13,6 +13,7 @@ export function measureRest() {
     first: number | undefined,
     identity = ''
   const heights: number[] = []
+  const byHand = new Map<number, number[]>()
   const medians: number[] = []
   const movements = new Map<string, number[]>()
   return (time: number, tracks: TrackedHand[]): Reading => {
@@ -30,12 +31,16 @@ export function measureRest() {
       heights.length = 0
       medians.length = 0
       movements.clear()
+      byHand.clear()
       first = time
       identity = current
     }
     if (!current) return { done: false, message: 'Show one or both hands in playing position.' }
     for (const { id, hand } of tracks) {
       const p = hand.landmarks
+      const values = byHand.get(id) ?? []
+      values.push(...TIPS.map((t) => p[t].y))
+      byHand.set(id, values)
       const palm = [0, 5, 9, 13, 17].reduce((v, i) => v + p[i].y, 0) / 5
       for (const tip of TIPS) {
         const key = id + '/' + tip
@@ -50,11 +55,18 @@ export function measureRest() {
     if (elapsed < 2 || heights.length < 20 * movements.size)
       return {
         done: false,
-        message: 'Hold still · ' + Math.min(99, Math.floor(elapsed * 50)) + '%',
+        message: 'Hold still · ' + Math.min(99, Math.floor(elapsed * 2) * 25) + '%',
       }
     const spans = [...movements.values()].map((v) => percentile(v, 0.95) - percentile(v, 0.05))
     const noise = percentile(spans, 0.9)
     const center = Math.round((percentile(heights, 0.5) + 0.04) * 100)
+    if (
+      byHand.size > 1 &&
+      [...byHand.values()].some(
+        (values) => Math.abs(percentile(values, 0.5) - center / 100) > BAND_HALF_HEIGHT - 0.04,
+      )
+    )
+      return { done: true, message: 'Bring both hands to the same height and retry.' }
     if (center < 18 || center > 83)
       return {
         done: true,

@@ -69,7 +69,11 @@ export function createVisionEngine(options: VisionEngineOptions): VisionEngine {
       pluck.cancel(event)
       options.emitCancel(event)
     },
-    emitLog: options.emitLog,
+    emitLog(log) {
+      if (log.instrument === 'sitar' && log.outcome === 'hit' && log.noteId)
+        pluck.confirm(log.noteId)
+      options.emitLog(log)
+    },
   })
 
   let lastLayout = ''

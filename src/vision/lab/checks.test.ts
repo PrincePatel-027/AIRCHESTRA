@@ -206,7 +206,7 @@ describe('theremin lab check', () => {
     expect(counts.noteOffs).toBe(1)
     expect(counts.pitchChanges).toBeGreaterThan(0)
     expect(counts.volumeChanges).toBeGreaterThan(0)
-    expect(test.checks.state().thereminPitch).toBeDefined()
+    expect(test.checks.state().thereminPitch).toBeUndefined()
     expect(test.checks.state().thereminVolume).toBeCloseTo(0.8125, 12)
   })
 })
@@ -231,4 +231,63 @@ it('does not combine isolated strings into a complete chord set', () => {
   }
   checks.end()
   expect(checks.counts().chordSets).toBe(0)
+})
+function strums(groups: number[][], mixed = false) {
+  const c = createLabChecks()
+  c.select('guitar')
+  c.begin('guitar')
+  groups.forEach((group, j) =>
+    group.forEach((i, k) => {
+      const l = resolveInstrumentLayout('guitar', 'C', 'major', false, mixed && k > 2 ? 3 : 0)
+      c.noteOn(
+        {
+          instrument: 'guitar',
+          note: l.lines[i].resolvedNote!,
+          id: String(j * 10 + k),
+          velocity: 0.7,
+          time: j * 0.5 + k * 0.01,
+          source: 'gesture',
+        },
+        l,
+      )
+    }),
+  )
+  c.end()
+  return c.counts()
+}
+it('keeps a skipped string in its sweep and separates the next return stroke', () => {
+  expect(strums([[0, 1, 3, 4, 5]])).toEqual({ strums: 1, chordSets: 0, stringsPerStrum: [5] })
+  expect(
+    strums([
+      [0, 1, 2, 3, 4],
+      [5, 4, 3, 2, 1, 0],
+    ]),
+  ).toEqual({ strums: 2, chordSets: 1, stringsPerStrum: [5, 6] })
+  expect(strums([[0, 1, 2, 3, 4, 5]], true).chordSets).toBe(0)
+  expect(strums([[0, 1, 2, 1, 0]]).stringsPerStrum).toEqual([3, 2])
+})
+it('counts changes, not the initial offset or repeated holds, and clears released bends', () => {
+  const c = createLabChecks()
+  c.select('sitar')
+  c.begin('sitar')
+  c.noteOn(
+    { instrument: 'sitar', id: 's', note: 60, velocity: 0.7, time: 0, source: 'gesture' },
+    resolveInstrumentLayout('sitar', 'C', 'major', false),
+  )
+  for (const semitones of [0, 0, 2, 2])
+    c.bend({ instrument: 'sitar', noteId: 's', time: 0.1, semitones })
+  expect(c.counts()).toEqual({ plucks: 1, bends: 1 })
+  c.noteOff({ id: 's', time: 0.2 })
+  expect(c.state().sitarBend).toBeUndefined()
+})
+it('keeps seven experimental fret cells when resizing the fretboard', () => {
+  const c = createLabChecks()
+  c.select('sitar')
+  const l = { ...resolveInstrumentLayout('sitar', 'C', 'major', false), fretCount: 7 }
+  const layout = { ...l, rects: l.rects.map((r) => ({ ...r, x0: 0.04, x1: 0.5 })) }
+  c.frame(
+    { hands: [hand('Left', 0.04 + (0.46 * 4.5) / 7, 0.4)], time: 0, timeSource: 'captureTime' },
+    layout,
+  )
+  expect(c.state().sitarFret).toBe(4)
 })

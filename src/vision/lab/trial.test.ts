@@ -156,6 +156,7 @@ describe('trial interruption', () => {
   it.each([
     ['camera stopped', 'camera stopped'],
     ['camera lost', 'camera lost'],
+    ['camera muted', 'camera muted'],
     ['page hidden', 'page hidden'],
     ['calibration changed', 'calibration changed'],
   ])('marks a trial interrupted by %s rather than completed', (_label, reason) => {
@@ -173,6 +174,7 @@ describe('trial interruption', () => {
     machine.arm(TARGET)
     expect(machine.interrupt('cancelled', 3)).toBe(true)
     expect(machine.phase()).toBe('idle')
+    expect(machine.view().interrupted).toBe('cancelled')
     expect(machine.report()).toBeUndefined()
   })
 

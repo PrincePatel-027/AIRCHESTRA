@@ -35,7 +35,15 @@ const contains = (r: { x0: number; x1: number; y0: number; y1: number }, p: Poin
 export const fretNote = (position: number) => degreeToMidi(DEFAULT_KEY, DEFAULT_SCALE, position - 3)
 
 // Lab layouts deliberately differ from frozen instrument geometry. Production stays unchanged.
-export function playableLayout(id: PlayableInstrumentId, chord = 0): ResolvedInstrument {
+export type LabLayout = ResolvedInstrument & { fretCount?: number }
+export function fretAt(layout: LabLayout, tip: Point | undefined): number | undefined {
+  const fret = layout.rects.find((r) => r.id === 'fret')
+  if (!fret || !tip || !contains(fret, tip)) return
+  const count = layout.fretCount ?? 15
+  const distance = layout.lineHand === 'Right' ? tip.x - fret.x0 : fret.x1 - tip.x
+  return Math.min(count - 1, Math.floor((distance * count) / (fret.x1 - fret.x0)))
+}
+export function playableLayout(id: PlayableInstrumentId, chord = 0): LabLayout {
   const l = resolveInstrumentLayout(id, DEFAULT_KEY, DEFAULT_SCALE, false, chord)
   if (id === 'tabla' || id === 'drumkit')
     return {
@@ -50,6 +58,7 @@ export function playableLayout(id: PlayableInstrumentId, chord = 0): ResolvedIns
   if (id === 'sitar')
     return {
       ...l,
+      fretCount: FRET_COUNT,
       rects: l.rects.map((r) => ({ ...r, x0: 0.04, x1: 0.49, y0: 0.28, y1: 0.6 })),
       lines: l.lines.map((r) => ({ ...r, x0: 0.53, x1: 0.96, y: 0.58 })),
     }
@@ -87,6 +96,7 @@ export function spatialFrame(frame: VisionFrame): VisionFrame {
 export function createPlayable(events: Events) {
   const states = new Map<number, TrackState>()
   let active: { id: string; note: number; hand: number; time: number } | undefined
+  let departing: number | undefined
   let volume = 0.8
   let lastInstrument: PlayableInstrumentId | undefined
   const off = (time: number) => {
@@ -98,6 +108,7 @@ export function createPlayable(events: Events) {
   const reset = (time: number) => {
     off(time)
     states.clear()
+    departing = undefined
     volume = 0.8
     lastInstrument = undefined
   }
@@ -125,24 +136,28 @@ export function createPlayable(events: Events) {
       const right = side.hands.find((h) => h.handedness === 'Right')
       const left = side.hands.find((h) => h.handedness === 'Left')
       const rightTrack = right && tracks.find((t) => t.hand.landmarks === right.landmarks)
-      const fret = layout.rects.find((r) => r.id === 'fret')
-      const fretTip = left?.landmarks[8]
-      const fretPosition =
-        fret && fretTip && contains(fret, fretTip)
-          ? clamp((fretTip.x - fret.x0) / (fret.x1 - fret.x0)) * FRET_COUNT
-          : undefined
-      const selectedFret =
-        fretPosition === undefined ? 0 : Math.min(FRET_COUNT - 1, Math.floor(fretPosition))
+      const selectedFret = fretAt(layout, left?.landmarks[8])
+      const owner = active && tracks.find((t) => t.id === active?.hand)
+      const crossedSide = owner && owner.hand.landmarks[8].x < 0.5
+      if (crossedSide) {
+        departing = owner.id
+        off(time)
+      }
+      if (!tracks.some((t) => t.id === departing && t.hand.landmarks[8].x < 0.5))
+        departing = undefined
       if (layout.id === 'theremin') {
         const pitchRect = layout.rects.find((r) => r.id === 'pitch')!,
           volumeRect = layout.rects.find((r) => r.id === 'volume')!
         const p = right?.landmarks[8],
-          v = left?.landmarks[8]
+          v = tracks.find((t) => t.id !== departing && contains(volumeRect, t.hand.landmarks[8]))
+            ?.hand.landmarks[8]
         if (v && contains(volumeRect, v))
           volume = clamp((volumeRect.y1 - v.y) / (volumeRect.y1 - volumeRect.y0))
         events.emitControl({ instrument: 'theremin', param: 'volume', value: volume, time })
         if (p && rightTrack && contains(pitchRect, p)) {
-          if (active && active.hand !== rightTrack.id) off(time)
+          // The theremin is monophonic. An uninterrupted occupied pitch area
+          // must not attack again when a slow camera callback renews a track ID.
+          if (active) active.hand = rightTrack.id
           if (!active) {
             const note = degreeToMidi(layout.key, layout.scale, 0)
             active = { note, id: start('theremin', note, time, 0.8), hand: rightTrack.id, time }
@@ -164,12 +179,9 @@ export function createPlayable(events: Events) {
           active.time = time
           const p = right!.landmarks[8]
           if (p.x < 0.5 || p.x > 0.98 || p.y < 0.18 || p.y > 0.94) off(time)
-          else if (fretPosition !== undefined) {
-            const pos = Math.max(0, Math.min(FRET_COUNT - 1, fretPosition - 0.5)),
-              lower = Math.floor(pos)
-            const pitch =
-              fretNote(lower) +
-              (pos - lower) * (fretNote(Math.min(lower + 1, FRET_COUNT - 1)) - fretNote(lower))
+          else if (selectedFret !== undefined) {
+            // The audio monitor glides between exact fret pitches.
+            const pitch = fretNote(selectedFret)
             events.emitBend({
               instrument: 'sitar',
               noteId: active.id,
@@ -251,7 +263,7 @@ export function createPlayable(events: Events) {
             if (note !== undefined) start('guitar', note, time, 0.65)
           } else if (layout.id === 'sitar') {
             off(time)
-            const note = fretNote(selectedFret)
+            const note = fretNote(selectedFret ?? -1)
             active = { id: start('sitar', note, time, 0.75), note, hand: id, time }
           }
         }
