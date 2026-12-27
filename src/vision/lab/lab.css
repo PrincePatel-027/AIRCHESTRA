@@ -258,9 +258,14 @@ button:disabled {
   margin-left: auto;
 }
 #feedback,
+#instrument-state,
 #result {
   color: #c0d8cc;
   margin: 8px 0;
+}
+#instrument-state {
+  color: var(--mint);
+  font-variant-numeric: tabular-nums;
 }
 #result {
   overflow-wrap: anywhere;

@@ -34,6 +34,17 @@ export interface TrialEntry {
   time: number
   release?: number
 }
+export interface TrialCounts {
+  strums?: number
+  chordSets?: number
+  stringsPerStrum?: number[]
+  plucks?: number
+  bends?: number
+  noteOns?: number
+  noteOffs?: number
+  pitchChanges?: number
+  volumeChanges?: number
+}
 export interface TrialReport {
   trial: number
   instrument: PlayableInstrumentId
@@ -49,6 +60,7 @@ export interface TrialReport {
   pendingReleases: string[]
   ids: number
   interrupted?: string
+  counts?: TrialCounts
 }
 export interface TrialView {
   phase: TrialPhase
@@ -65,6 +77,7 @@ const plural = (n: number, word: string) => n + ' ' + word + (n === 1 ? '' : 's'
 export function createTrialMachine(
   readSettings: () => TrialSettings,
   readInstrument: () => PlayableInstrumentId = () => 'keys',
+  readCounts: () => TrialCounts = () => ({}),
 ) {
   const entries = new Map<string, TrialEntry>()
   const holdovers = new Set<string>()
@@ -83,6 +96,11 @@ export function createTrialMachine(
   function build(): TrialReport | undefined {
     if (target === undefined || started === undefined) return undefined
     const all = [...entries.values()].map((e) => ({ ...e }))
+    const counts = readCounts()
+    const countSnapshot: TrialCounts = {
+      ...counts,
+      ...(counts.stringsPerStrum ? { stringsPerStrum: [...counts.stringsPerStrum] } : {}),
+    }
     return {
       trial,
       instrument: usedInstrument ?? readInstrument(),
@@ -98,6 +116,7 @@ export function createTrialMachine(
       pendingReleases: all.filter((e) => e.release === undefined).map((e) => e.id),
       ids: all.length,
       interrupted,
+      ...(Object.keys(countSnapshot).length ? { counts: countSnapshot } : {}),
     }
   }
   const sync = () => {

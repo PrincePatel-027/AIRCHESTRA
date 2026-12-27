@@ -36,16 +36,23 @@
               <option value="keys" selected>Keys</option>
               <option value="tabla">Tabla</option>
               <option value="drumkit">Drumkit</option>
+              <option value="guitar">Guitar</option>
+              <option value="sitar">Sitar</option>
+              <option value="theremin">Theremin</option>
             </select>
             <label for="sound">Sound</label>
             <select id="sound">
               <option value="tone">Original tone</option>
               <option value="piano">Studio piano · synth</option>
             </select>
-            <label for="target"><span id="target-kind">Target key</span></label>
-            <select id="target" aria-label="Intended key or pad for the tap test"></select>
+            <label id="target-label" for="target"><span id="target-kind">Target key</span></label>
+            <select
+              id="target"
+              aria-label="Intended key, pad, chord or fret for the check"
+            ></select>
             <button id="trial" disabled>Start tap test</button>
           </div>
+          <p id="instrument-state" hidden></p>
           <p id="result" role="status">
             For a quick check, tap one key ten times, then finish the test.
           </p>
@@ -53,7 +60,12 @@
         <aside>
           <h2>Live tracking</h2>
           <p id="status" role="status">Camera off. Click a key to check your sound.</p>
-          <div class="row"><span>Hands</span><b id="hands">0 / 2</b></div>
+          <div class="row"><span>Hands this frame</span><b id="hands">0 / 2</b></div>
+          <div class="row"><span>Stable track ids</span><b id="track-ids">—</b></div>
+          <div class="row"><span>Left drops / resets · 5 s</span><b id="track-left">0 / 0</b></div>
+          <div class="row">
+            <span>Right drops / resets · 5 s</span><b id="track-right">0 / 0</b>
+          </div>
           <div class="row"><span>Frame rate</span><b id="fps">—</b></div>
           <div class="row"><span>Notes triggered</span><b id="count">0</b></div>
           <div class="row"><span>Playing</span><b id="notes">—</b></div>

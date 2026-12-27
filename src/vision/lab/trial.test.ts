@@ -249,4 +249,27 @@ describe('trial report', () => {
     machine.finish(12)
     expect(machine.summary()).toBe('1 target start, 0 other starts, 1 pending release')
   })
+
+  it('adds only the selected instrument check counts when they exist', () => {
+    const machine = createTrialMachine(
+      read,
+      () => 'guitar',
+      () => ({ strums: 10, chordSets: 9, stringsPerStrum: [6, 6, 6, 6, 6, 6, 6, 6, 5, 6] }),
+    )
+    machine.arm(0)
+    machine.observe(30, { hands: 2, pressed: false })
+    machine.observe(30 + REST_WINDOW, { hands: 2, pressed: false })
+    machine.start(30 + REST_WINDOW)
+    machine.finish(31)
+
+    expect(machine.report()).toMatchObject({
+      instrument: 'guitar',
+      counts: {
+        strums: 10,
+        chordSets: 9,
+        stringsPerStrum: [6, 6, 6, 6, 6, 6, 6, 6, 5, 6],
+      },
+    })
+    expect(run().report()!.counts).toBeUndefined()
+  })
 })

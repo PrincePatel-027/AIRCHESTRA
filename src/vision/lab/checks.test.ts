@@ -1,0 +1,212 @@
+import { describe, expect, it } from 'vitest'
+
+import { INSTRUMENTS, type Rect } from '../../contracts/instruments'
+import type {
+  ControlChange,
+  HandFrame,
+  NoteEvent,
+  NoteOff,
+  PitchBend,
+  PlayableInstrumentId,
+} from '../../contracts/types'
+import { createVisionEngine } from '../engine'
+import { resolveInstrumentLayout } from '../layouts'
+import { createLabChecks } from './checks'
+
+function hand(handedness: 'Left' | 'Right', x: number, y: number): HandFrame['hands'][number] {
+  return {
+    handedness,
+    score: 0.95,
+    landmarks: Array.from({ length: 21 }, () => ({ x, y, z: 0 })),
+  }
+}
+
+function harness(instrument: Extract<PlayableInstrumentId, 'guitar' | 'sitar' | 'theremin'>) {
+  const checks = createLabChecks()
+  const notes: NoteEvent[] = []
+  const offs: NoteOff[] = []
+  const bends: PitchBend[] = []
+  const controls: ControlChange[] = []
+  let now = 0
+  let nextId = 1
+  let viewLayout = resolveInstrumentLayout(instrument, 'C', 'major', false)
+  checks.select(instrument)
+  checks.begin(instrument)
+  const engine = createVisionEngine({
+    predict: false,
+    now: () => now,
+    id: () => `${instrument}-${nextId++}`,
+    emitNote: (event) => {
+      notes.push(event)
+      checks.noteOn(event, viewLayout)
+    },
+    emitOff: (event) => {
+      offs.push(event)
+      checks.noteOff(event)
+    },
+    emitBend: (event) => {
+      bends.push(event)
+      checks.bend(event)
+    },
+    emitControl: (event) => {
+      controls.push(event)
+      checks.control(event)
+    },
+    emitCancel: () => undefined,
+    emitLog: () => undefined,
+    layoutResolver: {
+      current: (chordDegree = 0) =>
+        resolveInstrumentLayout(instrument, 'C', 'major', false, chordDegree),
+      stop: () => undefined,
+    },
+  })
+
+  return {
+    checks,
+    notes,
+    offs,
+    bends,
+    controls,
+    push(frame: HandFrame) {
+      now = frame.time
+      checks.frame(frame, viewLayout)
+      if (instrument === 'guitar')
+        viewLayout = resolveInstrumentLayout(
+          instrument,
+          'C',
+          'major',
+          false,
+          checks.state().guitarChordDegree,
+        )
+      engine.push(frame)
+    },
+    end() {
+      checks.end()
+      engine.stop()
+    },
+  }
+}
+
+function center(rect: Rect) {
+  return { x: (rect.x0 + rect.x1) / 2, y: (rect.y0 + rect.y1) / 2 }
+}
+
+describe('guitar lab check', () => {
+  it('counts one six-string chord set per strum without doubles', () => {
+    const test = harness('guitar')
+    const chord = center(INSTRUMENTS.guitar.rects[0])
+    const yValues = [0.25, 0.33, 0.41, 0.49, 0.57, 0.65, 0.73, 0.81]
+
+    for (const [index, y] of yValues.entries())
+      test.push({
+        time: index * 0.04,
+        timeSource: 'captureTime',
+        hands: [hand('Right', 0.72, y), hand('Left', chord.x, chord.y)],
+      })
+    test.end()
+
+    expect(test.notes).toHaveLength(6)
+    expect(new Set(test.notes.map((event) => event.id)).size).toBe(6)
+    expect(test.checks.counts()).toEqual({
+      strums: 1,
+      chordSets: 1,
+      stringsPerStrum: [6],
+    })
+    expect(test.checks.state()).toMatchObject({
+      guitarChord: '1',
+      guitarStrumDirection: 'down',
+    })
+  })
+})
+
+describe('sitar lab check', () => {
+  const fret = INSTRUMENTS.sitar.rects.find((rect) => rect.id === 'fret')!
+  const fretX = (position: number) => fret.x0 + ((position + 0.5) * (fret.x1 - fret.x0)) / 15
+  const frame = (time: number, pluckY: number, position: number): HandFrame => ({
+    time,
+    timeSource: 'captureTime',
+    hands: [hand('Right', 0.8, pluckY), hand('Left', fretX(position), 0.4)],
+  })
+
+  it('tracks fret bends and ignores bends after that note turns off', () => {
+    const test = harness('sitar')
+    for (const next of [
+      frame(0, 0.45, 7),
+      frame(0.04, 0.54, 7),
+      frame(0.08, 0.66, 7),
+      frame(0.12, 0.75, 8),
+      frame(0.16, 0.66, 8),
+      frame(0.2, 0.54, 8),
+      frame(0.24, 0.45, 9),
+    ])
+      test.push(next)
+
+    expect(test.notes).toHaveLength(2)
+    expect(test.offs).toEqual([{ id: test.notes[0].id, time: test.notes[1].time }])
+    expect(
+      test.bends.filter(
+        (bend) => bend.noteId === test.notes[0].id && bend.time >= test.offs[0].time,
+      ),
+    ).toEqual([])
+    expect(test.checks.state().sitarFret).toBe(9)
+    expect(test.checks.state().sitarBend).toBeDefined()
+    const before = test.checks.counts().bends
+    test.checks.bend({
+      instrument: 'sitar',
+      noteId: test.notes[0].id,
+      semitones: 4,
+      time: 0.3,
+    })
+    expect(test.checks.counts().bends).toBe(before)
+    expect(test.checks.counts().plucks).toBe(2)
+    test.end()
+  })
+})
+
+describe('theremin lab check', () => {
+  it('reports one enter/leave note and changing pitch and volume', () => {
+    const test = harness('theremin')
+    const pitch = INSTRUMENTS.theremin.rects.find((rect) => rect.id === 'pitch')!
+    const volume = INSTRUMENTS.theremin.rects.find((rect) => rect.id === 'volume')!
+    const pitchX = (pitch.x0 + pitch.x1) / 2
+    const volumeX = (volume.x0 + volume.x1) / 2
+    const frame = (time: number, pitchPoint: { x: number; y: number }): HandFrame => ({
+      time,
+      timeSource: 'captureTime',
+      hands: [
+        hand('Right', pitchPoint.x, pitchPoint.y),
+        hand('Left', volumeX, time < 0.08 ? 0.7 : 0.25),
+      ],
+    })
+
+    const xValues = [
+      pitch.x0 - 0.05,
+      pitch.x0 - 0.01,
+      pitchX,
+      pitchX,
+      pitchX,
+      pitchX,
+      pitch.x0 - 0.01,
+      pitch.x0 - 0.05,
+    ]
+    for (const [index, x] of xValues.entries())
+      test.push(
+        frame(index * 0.04, {
+          x,
+          y: index < 4 ? 0.65 : 0.25,
+        }),
+      )
+    test.end()
+
+    expect(test.notes).toHaveLength(1)
+    expect(test.offs).toHaveLength(1)
+    expect(test.offs[0].id).toBe(test.notes[0].id)
+    const counts = test.checks.counts()
+    expect(counts.noteOns).toBe(1)
+    expect(counts.noteOffs).toBe(1)
+    expect(counts.pitchChanges).toBeGreaterThan(0)
+    expect(counts.volumeChanges).toBeGreaterThan(0)
+    expect(test.checks.state().thereminPitch).toBeDefined()
+    expect(test.checks.state().thereminVolume).toBeCloseTo(0.8125, 12)
+  })
+})

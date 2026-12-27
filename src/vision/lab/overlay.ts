@@ -2,24 +2,53 @@ import type { ResolvedInstrument } from '../layouts'
 import type { TrackedHand } from '../hands'
 import { TIPS, type FingerView } from '../gestures/keys'
 
-function drawStrikeZones(g: CanvasRenderingContext2D, layout: ResolvedInstrument) {
-  if (layout.gesture !== 'strike' || layout.id === 'keys') return
+function drawInstrumentZones(g: CanvasRenderingContext2D, layout: ResolvedInstrument) {
+  if (layout.id === 'keys') return
   const { width: w, height: h } = g.canvas
-  const zoneHeight = Math.max(34, h * 0.075)
   g.font = '600 16px system-ui'
   g.textAlign = 'center'
   g.textBaseline = 'middle'
+  if (layout.gesture === 'strike') {
+    const zoneHeight = Math.max(34, h * 0.075)
+    for (const line of layout.lines) {
+      const x = line.x0 * w
+      const y = line.y * h
+      const width = (line.x1 - line.x0) * w
+      g.fillStyle = '#102d27b8'
+      g.fillRect(x, y - zoneHeight, width, zoneHeight)
+      g.strokeStyle = '#80efc0'
+      g.lineWidth = 2
+      g.strokeRect(x, y - zoneHeight, width, zoneHeight)
+      g.fillStyle = '#e9fff5'
+      g.fillText(line.label, x + width / 2, y - zoneHeight / 2)
+    }
+    return
+  }
   for (const line of layout.lines) {
-    const x = line.x0 * w
+    const x0 = line.x0 * w
+    const x1 = line.x1 * w
     const y = line.y * h
-    const width = (line.x1 - line.x0) * w
-    g.fillStyle = '#102d27b8'
-    g.fillRect(x, y - zoneHeight, width, zoneHeight)
+    g.strokeStyle = '#80efc0'
+    g.lineWidth = 4
+    g.beginPath()
+    g.moveTo(x0, y)
+    g.lineTo(x1, y)
+    g.stroke()
+    g.fillStyle = '#e9fff5'
+    g.fillText(line.label, (x0 + x1) / 2, y - 14)
+  }
+  for (const rect of layout.rects) {
+    const x = rect.x0 * w
+    const y = rect.y0 * h
+    const width = (rect.x1 - rect.x0) * w
+    const rectHeight = (rect.y1 - rect.y0) * h
+    g.fillStyle = '#102d278c'
+    g.fillRect(x, y, width, rectHeight)
     g.strokeStyle = '#80efc0'
     g.lineWidth = 2
-    g.strokeRect(x, y - zoneHeight, width, zoneHeight)
+    g.strokeRect(x, y, width, rectHeight)
     g.fillStyle = '#e9fff5'
-    g.fillText(line.label, x + width / 2, y - zoneHeight / 2)
+    g.fillText(rect.label, x + width / 2, y + rectHeight / 2)
   }
 }
 
@@ -32,7 +61,7 @@ export function drawHands(
 ) {
   const { width: w, height: h } = g.canvas
   g.clearRect(0, 0, w, h)
-  if (layout) drawStrikeZones(g, layout)
+  if (layout) drawInstrumentZones(g, layout)
   for (const { id, hand } of tracks) {
     const p = hand.landmarks
     g.strokeStyle = '#0b2e29'
