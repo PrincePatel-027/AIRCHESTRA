@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Airchestra · Finger tracking lab</title>
+    <link rel="stylesheet" href="./lab.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <div><span class="logo">Airchestra</span> <span class="tag">Keys lab</span></div>
+        <button id="camera">Start camera</button>
+      </header>
+      <section class="desk">
+        <div id="stage">
+          <video playsinline muted></video>
+          <canvas
+            width="960"
+            height="720"
+            aria-label="Mirrored hand tracking with fingertip markers"
+          ></canvas>
+          <div id="intro">
+            <h1>Play with both hands</h1>
+            <p>
+              Start the camera, then bend a finger down over a key.<br />Lift it to release. Try two
+              fingers together.
+            </p>
+          </div>
+          <div id="keys" aria-label="C major keyboard"></div>
+        </div>
+        <aside>
+          <h2>Live tracking</h2>
+          <p id="status" role="status">Camera off. Click a key to check your sound.</p>
+          <div class="row"><span>Hands</span><b id="hands">0 / 2</b></div>
+          <div class="row"><span>Frame rate</span><b id="fps">—</b></div>
+          <div class="row"><span>Notes triggered</span><b id="count">0</b></div>
+          <div class="row"><span>Playing</span><b id="notes">—</b></div>
+          <button id="save" disabled>Save note log (.csv)</button>
+          <p id="slow" hidden>
+            Tracking is slow. Close other camera apps or tabs. Long frame gaps can interrupt held
+            notes.
+          </p>
+          <hr />
+          <h2>Calibration</h2>
+          <label for="height">Keyboard height</label
+          ><input id="height" type="range" min="18" max="83" step="1" />
+          <label for="travel">Press distance <output id="distance"></output></label
+          ><input id="travel" type="range" min="12" max="65" value="25" />
+          <p>
+            Line up your fingertips with the keys. Reduce the press distance for a lighter touch.
+          </p>
+          <div class="legend"><span>● Ready</span> <span>● Pressed</span></div>
+          <hr />
+          <p>
+            The lab uses your camera without recording video. MediaPipe may send diagnostics. The
+            log contains gesture events and calibration settings. You’ll hear simple test tones.
+          </p>
+        </aside>
+      </section>
+    </main>
+    <script type="module" src="./lab.ts"></script>
+  </body>
+</html>

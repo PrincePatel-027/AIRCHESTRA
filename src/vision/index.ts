@@ -21,7 +21,7 @@ const options = (delegate: 'GPU' | 'CPU'): HandLandmarkerOptions => ({
   numHands: 2,
 })
 
-async function createHandLandmarker(): Promise<HandLandmarker> {
+export async function createHandLandmarker(): Promise<HandLandmarker> {
   const fileset = await FilesetResolver.forVisionTasks(wasmPath, false)
   try {
     return await HandLandmarker.createFromOptions(fileset, options('GPU'))
@@ -59,10 +59,12 @@ export function startVision(video: HTMLVideoElement, ctx: AudioContext): () => v
   }
 
   const params = new URLSearchParams(window.location.search)
-  const predict = params.get('predict') !== '0'
+  const polyKeys = params.get('polykeys') === '1'
+  const predict = !polyKeys && params.get('predict') !== '0'
   let nextNoteId = 1
   const engine = createVisionEngine({
     predict,
+    experimentalKeys: polyKeys ? {} : undefined,
     now: () => ctx.currentTime,
     id: () => `vision-${nextNoteId++}`,
     emitNote: (event) => bus.emit('note:on', event),
@@ -72,6 +74,7 @@ export function startVision(video: HTMLVideoElement, ctx: AudioContext): () => v
     emitCancel: (event) => bus.emit('note:cancel', event),
     emitLog: (log) => bus.emit('hit:log', log),
   })
+  if (polyKeys) bus.emit('instrument:select', { instrument: 'keys' })
   const instrument = recordInstrument(params)
   const recorder = instrument
     ? createLandmarkRecorder({

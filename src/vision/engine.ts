@@ -10,6 +10,7 @@ import { createHandIdentityTracker, type VisionFrame } from './hands'
 import { createCrossingDetector } from './crossing'
 import { createContinuousGesture } from './gestures/continuous'
 import { createPluckGesture } from './gestures/pluck'
+import { createKeysGesture, type KeySettings, type FingerView } from './gestures/keys'
 import { createStrumGesture } from './gestures/strum'
 import { createLayoutResolver, type LayoutResolver } from './layouts'
 import { createPredictor } from './predictor'
@@ -26,6 +27,8 @@ export interface VisionEngineOptions {
   emitCancel(event: NoteCancel): void
   emitLog(log: HitLog): void
   layoutResolver?: LayoutResolver
+  experimentalKeys?: KeySettings
+  onKeysFrame?(frame: VisionFrame, view: FingerView[]): void
 }
 
 export interface VisionEngine {
@@ -39,6 +42,9 @@ export function createVisionEngine(options: VisionEngineOptions): VisionEngine {
   const smoother = createHandSmoother()
   const crossing = createCrossingDetector()
   const layouts = options.layoutResolver ?? createLayoutResolver(undefined, clearGestures)
+  const keys = options.experimentalKeys
+    ? createKeysGesture(options, options.experimentalKeys)
+    : undefined
   const strum = createStrumGesture()
   const pluck = createPluckGesture({
     emitOff: options.emitOff,
@@ -68,6 +74,7 @@ export function createVisionEngine(options: VisionEngineOptions): VisionEngine {
 
   let lastLayout = ''
   function clearGestures() {
+    keys?.reset(options.now())
     predictor.reset()
     crossing.reset()
     strum.reset()
@@ -91,6 +98,27 @@ export function createVisionEngine(options: VisionEngineOptions): VisionEngine {
       )
       if (lastLayout && signature !== lastLayout) clearGestures()
       lastLayout = signature
+      if (keys && baseLayout.id === 'keys') {
+        // Keep reactive finger presses separate from the line-crossing predictor.
+        // Use filtered X for key selection but measure Y before the One-Euro
+        // filter attenuates a short release/repress or adds unequal lag to palm and tip.
+        const playing = tracks.map(({ id, hand }, index) => ({
+          id,
+          hand: {
+            ...hand,
+            landmarks: hand.landmarks.map((p, i) => ({
+              ...p,
+              x: smoothed.hands[index].landmarks[i].x,
+            })),
+          },
+        }))
+        const view = keys.push(frame.time, playing, baseLayout)
+        options.onKeysFrame?.(
+          { ...frame, hands: playing.map((t) => t.hand), tracks: playing },
+          view,
+        )
+        return
+      }
       if (baseLayout.id === 'theremin') {
         continuous.push(smoothed, baseLayout)
         return
