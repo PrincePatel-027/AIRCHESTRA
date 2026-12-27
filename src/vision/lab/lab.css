@@ -213,6 +213,7 @@ video {
   transform: scaleX(-1);
   background: transparent;
 }
+#restart-tracking,
 #save,
 #report {
   display: block;
