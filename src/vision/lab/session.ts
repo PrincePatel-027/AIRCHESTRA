@@ -17,12 +17,15 @@ export function monitorSession(options: LabSession) {
   let cancel: (() => void) | undefined
   let disposed = false,
     retried = false
+  let usingCpu = false
   let generation = 0
   let lastFrame = 0
+  let playbackTimer: number | undefined
   let check = 0
   const unavailable = () =>
     disposed || document.hidden || track.muted || track.readyState === 'ended'
   function pause(reason: string) {
+    clearTimeout(playbackTimer)
     generation++
     cancel?.()
     cancel = undefined
@@ -40,6 +43,7 @@ export function monitorSession(options: LabSession) {
       return
     }
     retried = true
+    usingCpu = true
     pause('restarting hand tracking on CPU')
     const prior = model
     model = undefined
@@ -73,11 +77,19 @@ export function monitorSession(options: LabSession) {
     const id = ++generation
     const selected = model
     try {
-      if (video.paused) await video.play()
+      if (video.paused) {
+        clearTimeout(playbackTimer)
+        playbackTimer = window.setTimeout(() => {
+          if (id === generation) fail('Camera playback stalled. Click Start camera to reconnect.')
+        }, 5000)
+        await video.play()
+        if (id === generation) clearTimeout(playbackTimer)
+      }
       if (disposed || id !== generation || unavailable()) return
       if (ctx.state === 'suspended') void ctx.resume().catch(() => {})
-      options.resume(retried)
+      options.resume(usingCpu)
       lastFrame = performance.now()
+      const started = lastFrame
       cancel = startVisionTracker({
         ...options,
         // This session owns the model. Pausing only cancels frame callbacks.
@@ -87,6 +99,8 @@ export function monitorSession(options: LabSession) {
         },
         emitHandFrame(frame, tracks) {
           if (id !== generation || unavailable()) return
+          // Allow a fresh automatic recovery after a sustained healthy interval.
+          if (performance.now() - started > 10000) retried = false
           lastFrame = performance.now()
           options.emitHandFrame(frame, tracks)
         },
@@ -119,6 +133,7 @@ export function monitorSession(options: LabSession) {
   function stop() {
     if (disposed) return
     disposed = true
+    clearTimeout(playbackTimer)
     generation++
     document.removeEventListener('visibilitychange', visibility)
     track.removeEventListener('mute', muted)

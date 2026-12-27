@@ -1,3 +1,4 @@
+import { cpuDetector } from './detector'
 import { quickCheck } from './quick'
 import {
   CAMERA_HEIGHT,
@@ -5,7 +6,7 @@ import {
   DEFAULT_KEY,
   DEFAULT_SCALE,
   SAMPLE_RATE,
-  TARGET_FPS,
+  FALLBACK_FPS,
 } from '../../contracts/constants'
 import { createPlayable, playableLayout, spatialFrame, fretNote, FRET_COUNT } from './playable'
 import type { VisionEngineOptions } from '../engine'
@@ -17,7 +18,7 @@ import { createTrialMachine, INTENDED_TAPS, type TrialCounts } from './trial'
 import { createLabChecks } from './checks'
 import { createTrackingReadout, type TrackingReadout } from './tracking'
 import { drawHands } from './overlay'
-import { BAND_HALF_HEIGHT, type FingerView } from '../gestures/keys'
+import { KEY_FRAME_GAP_MS, BAND_HALF_HEIGHT, type FingerView } from '../gestures/keys'
 import { createHandLandmarker } from '../landmarker'
 import { resolveInstrumentLayout } from '../layouts'
 import { TRACK_RESET_MS } from '../hands'
@@ -383,7 +384,7 @@ function play(id: string, note: number, velocity: number) {
     filter.frequency.setValueAtTime(2600 + velocity * 5600, t)
     filter.frequency.exponentialRampToValueAtTime(1350, t + 0.38)
     gain.gain.exponentialRampToValueAtTime(0.018 * velocity, t + 0.28)
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + 4)
+    gain.gain.exponentialRampToValueAtTime(0.012 * velocity, t + 1.2)
     tone.connect(filter).connect(gain)
   } else tone.connect(gain)
   gain.connect(ctx.destination)
@@ -862,7 +863,9 @@ function renderTracking(readout: TrackingReadout) {
     ' / ' +
     readout.right.resets
 }
+let startupTimer: number | undefined
 function stop(reason = 'camera stopped') {
+  clearTimeout(startupTimer)
   cancelQuick()
   if (tapTrial.phase() === 'running') labChecks.end()
   tapTrial.interrupt(reason, audioNow())
@@ -912,10 +915,19 @@ button.onclick = async () => {
   const token = ++session
   button.textContent = 'Cancel'
   status.textContent = 'Waiting for camera access…'
+  startupTimer = window.setTimeout(() => {
+    if (token !== session) return
+    stop('camera startup timed out')
+    status.textContent = 'Camera startup timed out. Close other camera tabs and click Start camera.'
+  }, 30000)
   try {
     const ctx = unlock()
     const camera = await navigator.mediaDevices.getUserMedia({
-      video: { width: CAMERA_WIDTH, height: CAMERA_HEIGHT, frameRate: { ideal: TARGET_FPS } },
+      video: {
+        width: CAMERA_WIDTH,
+        height: CAMERA_HEIGHT,
+        frameRate: { ideal: FALLBACK_FPS, max: FALLBACK_FPS },
+      },
       audio: false,
     })
     if (token !== session) {
@@ -935,7 +947,7 @@ button.onclick = async () => {
     get('intro').hidden = true
     status.textContent = 'Loading hand tracking…'
     const cpuOnly = new URLSearchParams(location.search).get('cpu') === '1'
-    const model = await createHandLandmarker(cpuOnly)
+    const model = await (cpuOnly ? cpuDetector() : createHandLandmarker())
     if (token !== session) {
       model.close()
       return
@@ -1020,15 +1032,18 @@ button.onclick = async () => {
     log.length = 0
     save.disabled = true
     refresh()
+    clearTimeout(startupTimer)
     button.textContent = 'Stop camera'
     let lastSeen = performance.now()
     tracking = monitorSession({
       track,
       model,
-      fallback: () => createHandLandmarker(true),
+      fallback: cpuDetector,
+      continuousGapMs: KEY_FRAME_GAP_MS,
       pause(reason) {
         cancelQuick()
         restartTracking.disabled = true
+        restartTracking.hidden = true
         labChecks.end()
         tapTrial.interrupt(reason, audioNow())
         resetGestures()
@@ -1043,6 +1058,8 @@ button.onclick = async () => {
         get('fps').textContent = '—'
         drawHands(g, [], undefined, instrument === 'keys' ? undefined : layout)
         status.textContent = 'Tracking paused · ' + reason + '.'
+        if (reason === 'camera muted')
+          status.textContent = 'Camera muted. Unmute it or stop and start the camera.'
       },
       resume(cpu) {
         lastSeen = performance.now()
@@ -1105,7 +1122,11 @@ button.onclick = async () => {
     status.textContent =
       error instanceof DOMException && error.name === 'NotAllowedError'
         ? 'Camera access denied. Allow it in your browser to try again.'
-        : 'Camera or model unavailable. Check localhost and camera access.'
+        : error instanceof DOMException && error.name === 'NotReadableError'
+          ? 'Camera is busy. Close other camera apps or tabs and click Start camera.'
+          : error instanceof DOMException && error.name === 'NotFoundError'
+            ? 'No camera found. Reconnect it and click Start camera.'
+            : 'Camera or hand model unavailable. Click Start camera to retry.'
     console.error(error)
   }
 }

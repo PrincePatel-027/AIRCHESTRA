@@ -138,3 +138,35 @@ it('serializes manual restarts and preserves a running camera stream', async () 
   expect(t.resume).toHaveBeenLastCalledWith(true)
   t.stop()
 })
+
+it('permits another recovery after ten seconds of healthy tracking', async () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(0)
+  const t = setup()
+  t.restart()
+  await Promise.resolve()
+  for (let i = 1; i <= 11; i++) {
+    clock.mockReturnValue(i * 1000)
+    t.latest().emitHandFrame({ time: i, hands: [], timeSource: 'captureTime' }, [])
+    t.tick()
+  }
+  t.latest().onDetectionError?.(new Error('later failure'))
+  await Promise.resolve()
+  expect(t.failed).not.toHaveBeenCalled()
+  expect(t.fallback).toHaveBeenCalledTimes(2)
+  t.stop()
+})
+it('offers a fresh start when video playback hangs', () => {
+  vi.useFakeTimers()
+  try {
+    const t = setup()
+    vi.spyOn(t.video, 'paused', 'get').mockReturnValue(true)
+    vi.spyOn(t.video, 'play').mockImplementation(() => new Promise(() => {}))
+    t.video.dispatchEvent(new Event('pause'))
+    vi.advanceTimersByTime(5100)
+    expect(t.failed).toHaveBeenCalledWith(expect.stringContaining('Start camera'))
+    t.stop()
+  } finally {
+    vi.useRealTimers()
+  }
+})

@@ -5,6 +5,7 @@ import type { ResolvedInstrument } from '../layouts'
 // Issue #24 experiment. The shared instrument definition still controls pitches and key widths.
 export const TIPS = [4, 8, 12, 16, 20] as const
 export const BAND_HALF_HEIGHT = 0.14
+export const KEY_FRAME_GAP_MS = 250
 const PRESS_WINDOW = 0.16
 export interface KeySettings {
   center?: number
@@ -19,7 +20,8 @@ interface Finger {
   last: number
   history: Sample[]
   note?: number
-  deepest: number
+  rest?: Sample
+  lifting?: boolean
 }
 interface KeyCallbacks {
   id(): string
@@ -53,7 +55,14 @@ export function createKeysGesture(events: KeyCallbacks, settings: KeySettings) {
       const view: FingerView[] = []
       const center = settings.center ?? layout.lines[0].y
       const travel = settings.travel ?? 0.025
-      for (const [key, f] of fingers) if (expired(time, f.last)) fingers.delete(key)
+      for (const [key, f] of fingers) {
+        if (
+          expired(time, f.last) &&
+          (time - f.last > KEY_FRAME_GAP_MS / 1000 ||
+            !tracks.some((t) => key.startsWith(t.id + '/')))
+        )
+          fingers.delete(key)
+      }
       releaseUnused(time)
       for (const { id, hand } of tracks) {
         const points = hand.landmarks
@@ -65,13 +74,18 @@ export function createKeysGesture(events: KeyCallbacks, settings: KeySettings) {
           const sample = { time, y, relative }
           const line = layout.lines.find((l) => x >= l.x0 && x < l.x1)
           const inside = !!line && Math.abs(y - center) <= BAND_HALF_HEIGHT
-          const finger: Finger = fingers.get(key) ?? { last: time, history: [], deepest: relative }
+          const finger: Finger = fingers.get(key) ?? { last: time, history: [] }
           fingers.set(key, finger)
           finger.last = time
           if (finger.note !== undefined) {
             // Latch to the pressed key. Sideways drift must not play a glissando.
-            finger.deepest = Math.max(finger.deepest, relative)
-            if (!inside || finger.deepest - relative >= travel * 0.65) {
+            // Return towards the pre-press pose, not the noisiest deep sample.
+            const rest = finger.rest!
+            const lift = relative <= rest.relative + travel * 0.45 && y <= rest.y + travel * 0.5
+            const clearLift = relative <= rest.relative + travel * 0.1 && y <= rest.y + travel * 0.1
+            const release = clearLift || (lift && finger.lifting)
+            finger.lifting = lift
+            if (!inside || release) {
               finger.note = undefined
               finger.history = []
             }
@@ -86,7 +100,8 @@ export function createKeysGesture(events: KeyCallbacks, settings: KeySettings) {
             if (inside && line?.resolvedNote !== undefined && start && time > start.time) {
               const note = line.resolvedNote
               finger.note = note
-              finger.deepest = relative
+              finger.rest = start
+              finger.lifting = false
               finger.history = []
               if (!sounding.has(note)) {
                 const noteId = events.id()

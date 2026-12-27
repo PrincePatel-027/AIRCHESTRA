@@ -234,3 +234,34 @@ it('keeps mirrored raw detections for opt-in replay while live gestures receive 
   expect(recorded[0].hands[1].landmarks[0].x).toBe(0.75)
   stop()
 })
+
+it('allows one pending inference, drops busy frames and ignores late results after stop', async () => {
+  const video = new FakeVideoFrames()
+  let finish!: (frame: HandLandmarkerResult) => void
+  const detectForVideo = vi.fn(
+    () =>
+      new Promise<HandLandmarkerResult>((resolve) => {
+        finish = resolve
+      }),
+  )
+  const emitHandFrame = vi.fn()
+  const stop = startVisionTracker({
+    video: video as unknown as HTMLVideoElement,
+    ctx: audioContext(),
+    landmarker: { detectForVideo, close: vi.fn() },
+    emitHandFrame,
+    emitVisionStats: vi.fn(),
+  })
+  video.fire(100, metadata(1100))
+  video.fire(130, metadata(1130))
+  expect(detectForVideo).toHaveBeenCalledTimes(1)
+  finish(result())
+  await Promise.resolve()
+  expect(emitHandFrame).toHaveBeenCalledTimes(1)
+  video.fire(160, metadata(1160))
+  expect(detectForVideo).toHaveBeenCalledTimes(2)
+  stop()
+  finish(result())
+  await Promise.resolve()
+  expect(emitHandFrame).toHaveBeenCalledTimes(1)
+})
