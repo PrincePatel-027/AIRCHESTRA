@@ -36,6 +36,8 @@
               <option value="tone">Original tone</option>
               <option value="piano">Studio piano · synth</option>
             </select>
+            <label for="target">Target key</label>
+            <select id="target" aria-label="Intended key for the tap test"></select>
             <button id="trial" disabled>Start tap test</button>
           </div>
           <p id="result" role="status">
@@ -51,6 +53,7 @@
           <div class="row"><span>Playing</span><b id="notes">—</b></div>
           <div class="row"><span>Model processing</span><b id="timing">—</b></div>
           <button id="save" disabled>Save note log (.csv)</button>
+          <button id="report" disabled>Save trial report (.json)</button>
           <p id="slow" hidden>
             Tracking is slow. Close other camera apps or tabs. Long frame gaps can interrupt held
             notes.

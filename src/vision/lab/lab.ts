@@ -8,6 +8,7 @@ import {
 } from '../../contracts/constants'
 import { createVisionEngine } from '../engine'
 import { measureRest } from './calibration'
+import { createTrialMachine, INTENDED_TAPS } from './trial'
 import { drawHands } from './overlay'
 import { BAND_HALF_HEIGHT, type FingerView } from '../gestures/keys'
 import { createHandLandmarker } from '../index'
@@ -44,35 +45,70 @@ let session = 0
 const sound = get<HTMLSelectElement>('sound')
 const fit = get<HTMLButtonElement>('fit')
 const trial = get<HTMLButtonElement>('trial')
+const target = get<HTMLSelectElement>('target')
+const reportButton = get<HTMLButtonElement>('report')
 const feedback = get('feedback')
 let measuring: ReturnType<typeof measureRest> | undefined
-let testStart: number | undefined
-function endTrial() {
-  if (testStart === undefined) return
-  const hits = log
-    .slice(testStart)
-    .map((row) => row.split(','))
-    .filter((row) => row[1] === 'on')
-  const pitches = new Set(hits.map((row) => nameOf(Number(row[3]))))
-  get('result').textContent =
-    hits.length +
-    (hits.length === 1 ? ' note start across ' : ' note starts across ') +
-    pitches.size +
-    (pitches.size === 1 ? ' key. ' : ' keys. ') +
-    'Aim for 10 starts on one key.' +
-    (hits.length ? ' Detected ' + [...pitches].join(', ') + '.' : '')
-  testStart = undefined
-  trial.textContent = 'Start tap test'
+// Counts come from the gesture events below, never from the CSV log.
+const tapTrial = createTrialMachine(() => ({ ...settings }))
+const audioNow = () => audio?.currentTime ?? 0
+
+function renderTrial(note?: string) {
+  const view = tapTrial.view()
+  const pending = view.phase === 'preparing' || view.phase === 'ready'
+  trial.textContent =
+    view.phase === 'running' ? 'Finish test' : pending ? 'Cancel test' : 'Start tap test'
+  target.disabled = pending || view.phase === 'running'
+  reportButton.disabled = !tapTrial.report()
+  if (note !== undefined) {
+    get('result').textContent = note
+    return
+  }
+  if (view.target === undefined) return
+  const key = nameOf(view.target)
+  if (pending)
+    get('result').textContent =
+      (view.phase === 'ready' ? 'Ready. ' : 'Preparing. ') +
+      'Rest your hands, then tap ' +
+      key +
+      ' ' +
+      INTENDED_TAPS +
+      ' times and click Finish test.'
+  else if (view.phase === 'running')
+    get('result').textContent = 'Recording ' + key + '. ' + tapTrial.summary() + '.'
+  else if (view.phase === 'finished')
+    get('result').textContent =
+      tapTrial.summary() + ' on ' + key + '. Counts only, not accuracy or latency.'
+  else if (view.phase === 'interrupted')
+    get('result').textContent =
+      'Test interrupted: ' + view.interrupted + '. ' + tapTrial.summary() + '. Not a finished run.'
 }
 trial.onclick = () => {
-  if (testStart !== undefined) {
-    endTrial()
+  const phase = tapTrial.phase()
+  if (phase === 'running') {
+    tapTrial.finish(audioNow())
+    renderTrial()
+    return
+  }
+  if (phase === 'preparing' || phase === 'ready') {
+    tapTrial.interrupt('cancelled', audioNow())
+    renderTrial('Test cancelled. Any saved report is unchanged.')
     return
   }
   engine?.reset()
-  testStart = log.length
-  trial.textContent = 'Finish test'
-  get('result').textContent = 'Tap the same key ten times with one finger, then click Finish test.'
+  tapTrial.arm(Number(target.value))
+  renderTrial()
+}
+reportButton.onclick = () => {
+  const report = tapTrial.report()
+  if (!report) return
+  const link = document.createElement('a')
+  link.download = 'airchestra-trial-' + report.trial + '.json'
+  link.href = URL.createObjectURL(
+    new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }),
+  )
+  link.click()
+  URL.revokeObjectURL(link.href)
 }
 const save = get<HTMLButtonElement>('save')
 const log: string[] = []
@@ -178,7 +214,13 @@ for (const line of layout.lines) {
   key.onkeyup = key.onblur = () => release('key' + note)
   keys.append(key)
   buttons.set(note, key)
+  // The intended pitch comes from the same rendered keys.
+  const option = document.createElement('option')
+  option.value = String(note)
+  option.textContent = nameOf(note)
+  target.append(option)
 }
+target.selectedIndex = Math.floor(layout.lines.length / 2)
 function finishFit(message: string) {
   measuring = undefined
   fit.textContent = 'Fit to hands'
@@ -190,7 +232,8 @@ fit.onclick = () => {
     finishFit('Fit cancelled. Your settings are unchanged.')
     return
   }
-  endTrial()
+  tapTrial.interrupt('fit started', audioNow())
+  renderTrial()
   engine?.reset()
   measuring = measureRest()
   trial.disabled = true
@@ -204,7 +247,8 @@ get('restore').onclick = () => {
   finishFit('Original keyboard height and press distance restored.')
 }
 function calibrate() {
-  endTrial()
+  tapTrial.interrupt('calibration changed', audioNow())
+  renderTrial()
   if (measuring) finishFit('Using manual settings.')
   get('level').textContent = height.value + '%'
   engine?.reset()
@@ -222,10 +266,24 @@ function draw(frame: VisionFrame, view: FingerView[]) {
   status.textContent = frame.hands.length
     ? 'Bend a finger inside the keyboard. Lift to release.'
     : 'Show both palms with fingers spread.'
+  const phase = tapTrial.phase()
+  if (phase === 'preparing' || phase === 'ready') {
+    // Open the trial only once the gesture owns enough history to see a press,
+    // and never count a note that was already sounding.
+    if (
+      tapTrial.observe(frame.time, {
+        hands: frame.hands.length,
+        pressed: view.some((finger) => finger.state === 'down'),
+      }) === 'ready'
+    )
+      tapTrial.start(frame.time, voices.keys())
+    renderTrial()
+  }
   drawHands(g, frame.tracks ?? [], view)
 }
-function stop() {
-  endTrial()
+function stop(reason = 'camera stopped') {
+  tapTrial.interrupt(reason, audioNow())
+  renderTrial()
   session++
   stopTracking?.()
   stopTracking = undefined
@@ -270,7 +328,7 @@ button.onclick = async () => {
       if (token === session) engine?.reset()
     }
     track.onended = () => {
-      if (token === session) stop()
+      if (token === session) stop('camera lost')
     }
     video.srcObject = camera
     await video.play()
@@ -292,10 +350,12 @@ button.onclick = async () => {
         logEvent('on', e.id, e.time, e.note)
         count++
         play(e.id, e.note, e.velocity)
+        if (tapTrial.noteOn({ id: e.id, note: e.note, time: e.time })) renderTrial()
       },
       emitOff: (e) => {
         logEvent('off', e.id, e.time, voices.get(e.id)?.note)
         release(e.id)
+        if (tapTrial.noteOff({ id: e.id, time: e.time })) renderTrial()
       },
       emitCancel: (e) => release(e.id),
       emitControl: () => {},
@@ -349,7 +409,7 @@ button.onclick = async () => {
     console.error(error)
   }
 }
-window.addEventListener('pagehide', stop)
+window.addEventListener('pagehide', () => stop('page hidden'))
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) stop()
+  if (document.hidden) stop('page hidden')
 })
