@@ -6,6 +6,7 @@ import {
   SAMPLE_RATE,
   TARGET_FPS,
 } from '../../contracts/constants'
+import type { PlayableInstrumentId } from '../../contracts/types'
 import { createVisionEngine } from '../engine'
 import { measureRest } from './calibration'
 import { createTrialMachine, INTENDED_TAPS } from './trial'
@@ -26,11 +27,15 @@ const keys = get('keys')
 const height = get<HTMLInputElement>('height')
 const travel = get<HTMLInputElement>('travel')
 const status = get('status')
-const layout = resolveInstrumentLayout('keys', DEFAULT_KEY, DEFAULT_SCALE, false)
-const settings = { center: layout.lines[0].y, travel: Number(travel.value) / 1000 }
+type LabInstrumentId = Extract<PlayableInstrumentId, 'keys' | 'tabla' | 'drumkit'>
+const keysLayout = resolveInstrumentLayout('keys', DEFAULT_KEY, DEFAULT_SCALE, false)
+let instrument: LabInstrumentId = 'keys'
+let layout = keysLayout
+const settings = { center: keysLayout.lines[0].y, travel: Number(travel.value) / 1000 }
 height.value = String(settings.center * 100)
 const buttons = new Map<number, HTMLButtonElement>()
 const voices = new Map<string, { tone: OscillatorNode; gain: GainNode; note: number }>()
+const strikeVoices = new Map<string, { tone: OscillatorNode; gain: GainNode; note: number }>()
 const nameOf = (n: number) =>
   ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'][n % 12] +
   (Math.floor(n / 12) - 1)
@@ -43,42 +48,60 @@ let next = 0
 let session = 0
 
 const sound = get<HTMLSelectElement>('sound')
+const instrumentPicker = get<HTMLSelectElement>('instrument')
 const fit = get<HTMLButtonElement>('fit')
 const trial = get<HTMLButtonElement>('trial')
 const target = get<HTMLSelectElement>('target')
+const targetKind = get('target-kind')
+const calibration = get('calibration')
 const reportButton = get<HTMLButtonElement>('report')
 const feedback = get('feedback')
 let measuring: ReturnType<typeof measureRest> | undefined
 // Counts come from the gesture events below, never from the CSV log.
-const tapTrial = createTrialMachine(() => ({ ...settings }))
+const tapTrial = createTrialMachine(
+  () => ({ ...settings }),
+  () => instrument,
+)
 const audioNow = () => audio?.currentTime ?? 0
+
+function targetName(note: number, selected: PlayableInstrumentId = instrument) {
+  if (selected === 'keys') return nameOf(note)
+  const selectedLayout =
+    selected === instrument
+      ? layout
+      : resolveInstrumentLayout(selected, DEFAULT_KEY, DEFAULT_SCALE, false)
+  return selectedLayout.lines.find((line) => line.resolvedNote === note)?.label ?? String(note)
+}
 
 function renderTrial(note?: string) {
   const view = tapTrial.view()
   const pending = view.phase === 'preparing' || view.phase === 'ready'
-  trial.textContent =
-    view.phase === 'running' ? 'Finish test' : pending ? 'Cancel test' : 'Start tap test'
-  target.disabled = pending || view.phase === 'running'
+  const running = view.phase === 'running'
+  trial.textContent = running ? 'Finish test' : pending ? 'Cancel test' : 'Start tap test'
+  target.disabled = pending || running
+  instrumentPicker.disabled = pending || running || measuring !== undefined
   reportButton.disabled = !tapTrial.report()
   if (note !== undefined) {
     get('result').textContent = note
     return
   }
   if (view.target === undefined) return
-  const key = nameOf(view.target)
+  const report = tapTrial.report()
+  const selected = report && !pending && !running ? report.instrument : instrument
+  const targetLabel = targetName(view.target, selected)
   if (pending)
     get('result').textContent =
       (view.phase === 'ready' ? 'Ready. ' : 'Preparing. ') +
       'Rest your hands, then tap ' +
-      key +
+      targetLabel +
       ' ' +
       INTENDED_TAPS +
       ' times and click Finish test.'
-  else if (view.phase === 'running')
-    get('result').textContent = 'Recording ' + key + '. ' + tapTrial.summary() + '.'
+  else if (running)
+    get('result').textContent = 'Recording ' + targetLabel + '. ' + tapTrial.summary() + '.'
   else if (view.phase === 'finished')
     get('result').textContent =
-      tapTrial.summary() + ' on ' + key + '. Counts only, not accuracy or latency.'
+      tapTrial.summary() + ' on ' + targetLabel + '. Counts only, not accuracy or latency.'
   else if (view.phase === 'interrupted')
     get('result').textContent =
       'Test interrupted: ' + view.interrupted + '. ' + tapTrial.summary() + '. Not a finished run.'
@@ -126,12 +149,15 @@ save.onclick = () => {
 }
 
 function refresh() {
-  const notes = new Set([...voices.values()].map((v) => v.note))
+  const notes = new Set([
+    ...[...voices.values()].map((voice) => voice.note),
+    ...[...strikeVoices.values()].map((voice) => voice.note),
+  ])
   for (const [note, key] of buttons) key.classList.toggle('pressed', notes.has(note))
   get('notes').textContent =
     [...notes]
       .sort((a, b) => a - b)
-      .map(nameOf)
+      .map((note) => targetName(note))
       .join(' ') || '—'
   get('count').textContent = String(count)
 }
@@ -190,7 +216,52 @@ function release(id: string) {
   voices.delete(id)
   refresh()
 }
-for (const line of layout.lines) {
+function finishStrike(id: string, time: number) {
+  const voice = strikeVoices.get(id)
+  if (!voice) return
+  strikeVoices.delete(id)
+  voice.tone.onended = null
+  voice.tone.disconnect()
+  voice.gain.disconnect()
+  logEvent('off', id, time, voice.note)
+  if (tapTrial.noteOff({ id, time })) renderTrial()
+  refresh()
+}
+function playStrike(
+  id: string,
+  selected: Extract<LabInstrumentId, 'tabla' | 'drumkit'>,
+  note: number,
+  velocity: number,
+) {
+  const ctx = audio!
+  const tone = ctx.createOscillator()
+  const gain = ctx.createGain()
+  const start = ctx.currentTime
+  const duration = selected === 'tabla' ? 0.16 : 0.11
+  const end = start + duration
+  tone.type = selected === 'tabla' ? 'triangle' : 'sine'
+  tone.frequency.value = 440 * 2 ** ((note + (selected === 'drumkit' ? 24 : 0) - 69) / 12)
+  gain.gain.setValueAtTime(0.0001, start)
+  gain.gain.linearRampToValueAtTime(0.09 * velocity, start + 0.004)
+  gain.gain.exponentialRampToValueAtTime(0.0001, end)
+  tone.connect(gain).connect(ctx.destination)
+  strikeVoices.set(id, { tone, gain, note })
+  tone.onended = () => finishStrike(id, end)
+  tone.start(start)
+  tone.stop(end)
+  refresh()
+}
+function stopStrike(id: string, time: number) {
+  const voice = strikeVoices.get(id)
+  if (!voice) return
+  const now = voice.tone.context.currentTime
+  voice.tone.onended = null
+  voice.gain.gain.cancelAndHoldAtTime(now)
+  voice.gain.gain.linearRampToValueAtTime(0, now + 0.02)
+  voice.tone.stop(now + 0.025)
+  finishStrike(id, time)
+}
+for (const line of keysLayout.lines) {
   const key = document.createElement('button')
   const note = line.resolvedNote!
   key.textContent = nameOf(note)
@@ -214,18 +285,69 @@ for (const line of layout.lines) {
   key.onkeyup = key.onblur = () => release('key' + note)
   keys.append(key)
   buttons.set(note, key)
-  // The intended pitch comes from the same rendered keys.
-  const option = document.createElement('option')
-  option.value = String(note)
-  option.textContent = nameOf(note)
-  target.append(option)
 }
-target.selectedIndex = Math.floor(layout.lines.length / 2)
+function populateTargets() {
+  target.replaceChildren()
+  for (const line of layout.lines) {
+    if (line.resolvedNote === undefined) continue
+    const option = document.createElement('option')
+    option.value = String(line.resolvedNote)
+    option.textContent = instrument === 'keys' ? nameOf(line.resolvedNote) : line.label
+    target.append(option)
+  }
+  target.selectedIndex = Math.floor(target.options.length / 2)
+  targetKind.textContent = instrument === 'keys' ? 'Target key' : 'Target pad'
+}
+function applyInstrument(selected: LabInstrumentId) {
+  engine?.reset()
+  for (const id of [...voices.keys()]) release(id)
+  for (const id of [...strikeVoices.keys()]) stopStrike(id, audioNow())
+  instrument = selected
+  layout = resolveInstrumentLayout(selected, DEFAULT_KEY, DEFAULT_SCALE, false)
+  instrumentPicker.value = selected
+  keys.hidden = selected !== 'keys'
+  calibration.hidden = selected !== 'keys'
+  sound.disabled = selected !== 'keys'
+  fit.disabled = !engine || selected !== 'keys'
+  populateTargets()
+  const intro = get('intro')
+  const title = intro.querySelector('h1')
+  const copy = intro.querySelector('p')
+  if (title)
+    title.textContent = selected === 'keys' ? 'Play with both hands' : 'Strike the visible pads'
+  if (copy && selected === 'keys') {
+    copy.replaceChildren(
+      'Start the camera, then bend a finger down over a key.',
+      document.createElement('br'),
+      'Lift it to release. Try two fingers together.',
+    )
+  } else if (copy) {
+    copy.textContent =
+      'Move either index fingertip down through a labelled pad. Lift above it before striking again.'
+  }
+  if (!tapTrial.report() && tapTrial.phase() === 'idle')
+    get('result').textContent =
+      selected === 'keys'
+        ? 'For a quick check, tap one key ten times, then finish the test.'
+        : 'For a quick check, strike one target pad ten times, then finish the test.'
+  if (engine)
+    status.textContent =
+      selected === 'keys'
+        ? 'Bend a finger inside the keyboard. Lift to release.'
+        : 'Move an index fingertip down through a visible pad.'
+  drawHands(g, [], undefined, selected === 'keys' ? undefined : layout)
+  refresh()
+  renderTrial()
+}
+instrumentPicker.onchange = () => applyInstrument(instrumentPicker.value as LabInstrumentId)
+applyInstrument('keys')
 function finishFit(message: string) {
   measuring = undefined
   fit.textContent = 'Fit to hands'
+  fit.disabled = !engine || instrument !== 'keys'
   trial.disabled = !engine
   feedback.textContent = message
+  renderTrial()
 }
 fit.onclick = () => {
   if (measuring) {
@@ -233,15 +355,15 @@ fit.onclick = () => {
     return
   }
   tapTrial.interrupt('fit started', audioNow())
-  renderTrial()
   engine?.reset()
   measuring = measureRest()
   trial.disabled = true
   fit.textContent = 'Cancel fit'
   feedback.textContent = 'Keep your fingers still in playing position.'
+  renderTrial()
 }
 get('restore').onclick = () => {
-  height.value = String(layout.lines[0].y * 100)
+  height.value = String(keysLayout.lines[0].y * 100)
   travel.value = travel.defaultValue
   calibrate()
   finishFit('Original keyboard height and press distance restored.')
@@ -261,25 +383,41 @@ function calibrate() {
 height.oninput = travel.oninput = calibrate
 calibrate()
 
-function draw(frame: VisionFrame, view: FingerView[]) {
+function observeTrial(frame: VisionFrame, pressed: boolean) {
+  const phase = tapTrial.phase()
+  if (phase !== 'preparing' && phase !== 'ready') return
+  if (tapTrial.observe(frame.time, { hands: frame.hands.length, pressed }) === 'ready')
+    tapTrial.start(frame.time, instrument === 'keys' ? voices.keys() : [])
+  renderTrial()
+}
+function strikePressed(frame: VisionFrame) {
+  return (frame.tracks ?? []).some(({ hand }) =>
+    layout.points.some((pointIndex) => {
+      const point = hand.landmarks[pointIndex]
+      return layout.lines.some(
+        (line) => point.x >= line.x0 && point.x < line.x1 && point.y >= line.y,
+      )
+    }),
+  )
+}
+function drawKeys(frame: VisionFrame, view: FingerView[]) {
   get('hands').textContent = frame.hands.length + ' / 2'
   status.textContent = frame.hands.length
     ? 'Bend a finger inside the keyboard. Lift to release.'
     : 'Show both palms with fingers spread.'
-  const phase = tapTrial.phase()
-  if (phase === 'preparing' || phase === 'ready') {
-    // Open the trial only once the gesture owns enough history to see a press,
-    // and never count a note that was already sounding.
-    if (
-      tapTrial.observe(frame.time, {
-        hands: frame.hands.length,
-        pressed: view.some((finger) => finger.state === 'down'),
-      }) === 'ready'
-    )
-      tapTrial.start(frame.time, voices.keys())
-    renderTrial()
-  }
+  observeTrial(
+    frame,
+    view.some((finger) => finger.state === 'down'),
+  )
   drawHands(g, frame.tracks ?? [], view)
+}
+function drawStrike(frame: VisionFrame) {
+  get('hands').textContent = frame.hands.length + ' / 2'
+  status.textContent = frame.hands.length
+    ? 'Move an index fingertip down through a visible pad.'
+    : 'Show one or both index fingers.'
+  observeTrial(frame, strikePressed(frame))
+  drawHands(g, frame.tracks ?? [], undefined, layout)
 }
 function stop(reason = 'camera stopped') {
   tapTrial.interrupt(reason, audioNow())
@@ -295,12 +433,16 @@ function stop(reason = 'camera stopped') {
   stream?.getTracks().forEach((t) => t.stop())
   stream = undefined
   video.srcObject = null
-  for (const id of voices.keys()) release(id)
-  g.clearRect(0, 0, canvas.width, canvas.height)
+  for (const id of [...voices.keys()]) release(id)
+  for (const id of [...strikeVoices.keys()]) stopStrike(id, audioNow())
+  drawHands(g, [], undefined, instrument === 'keys' ? undefined : layout)
   get('intro').hidden = false
   get('slow').hidden = true
   button.textContent = 'Start camera'
-  status.textContent = 'Camera off. Click a key to check your sound.'
+  status.textContent =
+    instrument === 'keys'
+      ? 'Camera off. Click a key to check your sound.'
+      : 'Camera off. Start it to strike the visible pads.'
   get('hands').textContent = '0 / 2'
   get('fps').textContent = '—'
 }
@@ -349,7 +491,9 @@ button.onclick = async () => {
       emitNote: (e) => {
         logEvent('on', e.id, e.time, e.note)
         count++
-        play(e.id, e.note, e.velocity)
+        if (e.instrument === 'tabla' || e.instrument === 'drumkit')
+          playStrike(e.id, e.instrument, e.note, e.velocity)
+        else play(e.id, e.note, e.velocity)
         if (tapTrial.noteOn({ id: e.id, note: e.note, time: e.time })) renderTrial()
       },
       emitOff: (e) => {
@@ -357,14 +501,18 @@ button.onclick = async () => {
         release(e.id)
         if (tapTrial.noteOff({ id: e.id, time: e.time })) renderTrial()
       },
-      emitCancel: (e) => release(e.id),
+      emitCancel: (e) => {
+        release(e.id)
+        stopStrike(e.id, e.time)
+      },
       emitControl: () => {},
       emitBend: () => {},
       emitLog: () => {},
-      onKeysFrame: draw,
+      onKeysFrame: drawKeys,
     })
     engine = current
-    fit.disabled = trial.disabled = false
+    trial.disabled = false
+    fit.disabled = instrument !== 'keys'
     count = 0
     log.length = 0
     save.disabled = true
@@ -376,7 +524,9 @@ button.onclick = async () => {
       predict: false,
       emitHandFrame: (frame, tracks) => {
         if (!measuring) {
-          current.push({ ...frame, tracks })
+          const trackedFrame = { ...frame, tracks }
+          current.push(trackedFrame)
+          if (instrument !== 'keys') drawStrike(trackedFrame)
           return
         }
         drawHands(g, tracks)

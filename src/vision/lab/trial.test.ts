@@ -190,14 +190,19 @@ describe('trial interruption', () => {
 })
 
 describe('trial report', () => {
-  it('records id, target, intended count, phase, times and calibration settings', () => {
-    const machine = run(20)
+  it('records id, instrument, target, intended count, phase, times and calibration settings', () => {
+    const machine = createTrialMachine(read, () => 'tabla')
+    machine.arm(TARGET)
+    machine.observe(20, { hands: 1, pressed: false })
+    machine.observe(20 + REST_WINDOW, { hands: 1, pressed: false })
+    machine.start(20 + REST_WINDOW)
     machine.noteOn({ id: '1', note: TARGET, time: 21 })
     machine.noteOff({ id: '1', time: 21.2 })
     machine.finish(22)
     const report = machine.report()!
     expect(report).toMatchObject({
       trial: 1,
+      instrument: 'tabla',
       target: TARGET,
       intended: INTENDED_TAPS,
       phase: 'finished',

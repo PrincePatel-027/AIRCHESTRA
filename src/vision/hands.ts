@@ -28,9 +28,11 @@ export interface HandIdentityTracker {
 
 // Require near-coincidence across the entire pose, including independent fingertips.
 // Two nearby palms by themselves are insufficient evidence for suppression.
+const DUPLICATE_LANDMARK_DISTANCE = 0.004
 function duplicate(a: Hand, b: Hand) {
   return a.landmarks.every(
-    (p, i) => Math.hypot(p.x - b.landmarks[i].x, p.y - b.landmarks[i].y) <= 0.008,
+    (p, i) =>
+      Math.hypot(p.x - b.landmarks[i].x, p.y - b.landmarks[i].y) <= DUPLICATE_LANDMARK_DISTANCE,
   )
 }
 

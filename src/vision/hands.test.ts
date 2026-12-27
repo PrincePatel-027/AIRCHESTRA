@@ -28,6 +28,14 @@ describe('hand identity tracking', () => {
     expect(tracked[0].hand.score).toBe(0.95)
   })
 
+  it('keeps distinct nearby hands on opposite sides of a tabla pad boundary', () => {
+    const tracker = createHandIdentityTracker()
+
+    const tracked = tracker.update([hand('Left', 0.647, 0.66), hand('Right', 0.653, 0.66)], 0)
+
+    expect(tracked).toHaveLength(2)
+  })
+
   it('keeps one physical identity and stable handedness through a label flip', () => {
     const tracker = createHandIdentityTracker()
     const first = tracker.update([hand('Right', 0.7, 0.3)])

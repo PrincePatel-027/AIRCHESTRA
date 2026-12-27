@@ -1,3 +1,5 @@
+import type { PlayableInstrumentId } from '../../contracts/types'
+
 // Issue #24 experiment, lab only. A trial makes a ten-tap run measurable without
 // changing free play: no DOM, no audio, no frames, no detector of its own.
 // It consumes the gesture events lab.ts already emits, never the CSV log.
@@ -34,6 +36,7 @@ export interface TrialEntry {
 }
 export interface TrialReport {
   trial: number
+  instrument: PlayableInstrumentId
   target: number
   intended: number
   phase: TrialPhase
@@ -59,7 +62,10 @@ export interface TrialView {
 
 const plural = (n: number, word: string) => n + ' ' + word + (n === 1 ? '' : 's')
 
-export function createTrialMachine(readSettings: () => TrialSettings) {
+export function createTrialMachine(
+  readSettings: () => TrialSettings,
+  readInstrument: () => PlayableInstrumentId = () => 'keys',
+) {
   const entries = new Map<string, TrialEntry>()
   const holdovers = new Set<string>()
   let phase: TrialPhase = 'idle'
@@ -70,6 +76,7 @@ export function createTrialMachine(readSettings: () => TrialSettings) {
   let interrupted: string | undefined
   let restSince: number | undefined
   let used: TrialSettings | undefined
+  let usedInstrument: PlayableInstrumentId | undefined
   // The last completed or interrupted report, kept until a new trial replaces it.
   let kept: TrialReport | undefined
 
@@ -78,6 +85,7 @@ export function createTrialMachine(readSettings: () => TrialSettings) {
     const all = [...entries.values()].map((e) => ({ ...e }))
     return {
       trial,
+      instrument: usedInstrument ?? readInstrument(),
       target,
       intended: INTENDED_TAPS,
       phase,
@@ -143,6 +151,7 @@ export function createTrialMachine(readSettings: () => TrialSettings) {
       holdovers.clear()
       for (const id of sounding) holdovers.add(id)
       used = readSettings()
+      usedInstrument = readInstrument()
       sync()
       return true
     },

@@ -1,10 +1,38 @@
+import type { ResolvedInstrument } from '../layouts'
 import type { TrackedHand } from '../hands'
 import { TIPS, type FingerView } from '../gestures/keys'
 
+function drawStrikeZones(g: CanvasRenderingContext2D, layout: ResolvedInstrument) {
+  if (layout.gesture !== 'strike' || layout.id === 'keys') return
+  const { width: w, height: h } = g.canvas
+  const zoneHeight = Math.max(34, h * 0.075)
+  g.font = '600 16px system-ui'
+  g.textAlign = 'center'
+  g.textBaseline = 'middle'
+  for (const line of layout.lines) {
+    const x = line.x0 * w
+    const y = line.y * h
+    const width = (line.x1 - line.x0) * w
+    g.fillStyle = '#102d27b8'
+    g.fillRect(x, y - zoneHeight, width, zoneHeight)
+    g.strokeStyle = '#80efc0'
+    g.lineWidth = 2
+    g.strokeRect(x, y - zoneHeight, width, zoneHeight)
+    g.fillStyle = '#e9fff5'
+    g.fillText(line.label, x + width / 2, y - zoneHeight / 2)
+  }
+}
+
 // The tracker already mirrors X. Only the video needs a CSS flip.
-export function drawHands(g: CanvasRenderingContext2D, tracks: TrackedHand[], view?: FingerView[]) {
+export function drawHands(
+  g: CanvasRenderingContext2D,
+  tracks: TrackedHand[],
+  view?: FingerView[],
+  layout?: ResolvedInstrument,
+) {
   const { width: w, height: h } = g.canvas
   g.clearRect(0, 0, w, h)
+  if (layout) drawStrikeZones(g, layout)
   for (const { id, hand } of tracks) {
     const p = hand.landmarks
     g.strokeStyle = '#0b2e29'
@@ -37,6 +65,8 @@ export function drawHands(g: CanvasRenderingContext2D, tracks: TrackedHand[], vi
     const x = Math.max(8, Math.min(w - 202, p[0].x * w - 75)),
       y = Math.max(28, Math.min(h - 12, p[0].y * h + 32))
     g.font = 'bold 17px system-ui'
+    g.textAlign = 'left'
+    g.textBaseline = 'alphabetic'
     g.fillStyle = '#0c1d17'
     g.fillRect(x - 6, y - 20, g.measureText(label).width + 12, 28)
     g.fillStyle = '#fff'

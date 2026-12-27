@@ -2,13 +2,22 @@ import { expect, it } from 'vitest'
 import { bus } from '../contracts/bus'
 import type { HandFrame, NoteCancel, NoteEvent } from '../contracts/types'
 import { createVisionEngine } from './engine'
-import { createHandIdentityTracker } from './hands'
+import { createHandIdentityTracker, type VisionFrame } from './hands'
 
 function hand(x: number, y: number, handedness: 'Left' | 'Right' = 'Right') {
   return { handedness, score: 0.95, landmarks: Array.from({ length: 21 }, () => ({ x, y, z: 0 })) }
 }
 function frame(time: number, ...hands: HandFrame['hands']): HandFrame {
   return { time, timeSource: 'captureTime', hands }
+}
+function trackedFrame(time: number, ...hands: HandFrame['hands']): VisionFrame {
+  return {
+    ...frame(time, ...hands),
+    tracks: hands.map((tracked, index) => ({ id: index + 1, hand: tracked })),
+  }
+}
+function closeTablaHands(leftY: number, rightY: number): HandFrame['hands'] {
+  return [hand(0.647, leftY, 'Left'), hand(0.653, rightY)]
 }
 function setup(predict = false) {
   const notes: NoteEvent[] = [],
@@ -40,6 +49,54 @@ for (const predict of [false, true]) {
     }
   })
 }
+it('preserves two close tabla crossings after identities reach the engine', () => {
+  const { engine, notes } = setup()
+  try {
+    engine.push(trackedFrame(0, ...closeTablaHands(0.66, 0.66)))
+    engine.push(trackedFrame(0.05, ...closeTablaHands(0.74, 0.74)))
+    expect(notes.map((note) => note.note).sort()).toEqual([61, 62])
+  } finally {
+    engine.stop()
+  }
+})
+it.each([
+  [
+    'in the same frame',
+    [
+      [0, 0.66, 0.66],
+      [0.05, 0.74, 0.74],
+    ],
+  ],
+  [
+    'in adjacent frames',
+    [
+      [0, 0.66, 0.66],
+      [0.05, 0.74, 0.68],
+      [0.1, 0.74, 0.74],
+    ],
+  ],
+] as const)('preserves close tabla strikes %s', (_name, samples) => {
+  const { engine, notes } = setup()
+  try {
+    for (const [time, leftY, rightY] of samples)
+      engine.push(frame(time, ...closeTablaHands(leftY, rightY)))
+    expect(notes.map((note) => note.note).sort()).toEqual([61, 62])
+    expect(new Set(notes.map((note) => note.id)).size).toBe(2)
+  } finally {
+    engine.stop()
+  }
+})
+it('emits both tabla strokes that form dha', () => {
+  const { engine, notes } = setup()
+  try {
+    engine.push(frame(0, hand(0.1, 0.66, 'Left'), hand(0.85, 0.62)))
+    engine.push(frame(0.05, hand(0.1, 0.8, 'Left'), hand(0.85, 0.76)))
+    expect(notes.map((note) => note.note).sort()).toEqual([60, 63])
+    expect(new Set(notes.map((note) => note.id)).size).toBe(2)
+  } finally {
+    engine.stop()
+  }
+})
 it('preserves identities through rapid movement and a short dropout, then expires', () => {
   const t = createHandIdentityTracker()
   const id = t.update([hand(0.4, 0.3)], 0)[0].id
