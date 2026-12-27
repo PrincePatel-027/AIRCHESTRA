@@ -103,9 +103,9 @@ export function startVision(video: HTMLVideoElement, ctx: AudioContext): () => v
         ctx,
         landmarker,
         predict,
-        emitHandFrame: (frame) => {
+        emitHandFrame: (frame, tracks) => {
           bus.emit('hand:frame', frame)
-          engine.push(frame)
+          engine.push({ ...frame, tracks })
         },
         emitVisionStats: (stats) => bus.emit('vision:stats', stats),
         onRecordedFrame: recorder

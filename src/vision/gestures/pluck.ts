@@ -1,6 +1,5 @@
 import { degreeToMidi } from '../../contracts/instruments'
 import type { HandFrame, NoteCancel, NoteEvent, NoteOff, PitchBend } from '../../contracts/types'
-import { createHandIdentityTracker } from '../hands'
 import type { ResolvedInstrument } from '../layouts'
 
 const SITAR_FRET_POSITIONS = 15
@@ -21,11 +20,11 @@ export interface PluckGesture {
   noteOn(event: NoteEvent): void
   cancel(event: NoteCancel): void
   afterFrame(time: number): void
+  leave(time: number): void
   reset(): void
 }
 
 export function createPluckGesture(options: PluckGestureOptions): PluckGesture {
-  const identities = createHandIdentityTracker()
   let active: ActiveNote | undefined
   let currentPitch: number | undefined
   let lastBend: number | undefined
@@ -39,9 +38,7 @@ export function createPluckGesture(options: PluckGestureOptions): PluckGesture {
 
       const fret = instrument.rects.find((rect) => rect.id === 'fret')
       const fretHandedness = instrument.lineHand === 'Right' ? 'Left' : 'Right'
-      const fretHand = identities
-        .update(frame.hands)
-        .find(({ hand }) => hand.handedness === fretHandedness)?.hand
+      const fretHand = frame.hands.find((hand) => hand.handedness === fretHandedness)
       const point = fretHand?.landmarks[instrument.points[0]]
       let degree = SITAR_OPEN_DEGREE
       currentPitch = undefined
@@ -55,8 +52,7 @@ export function createPluckGesture(options: PluckGestureOptions): PluckGesture {
         point.y < fret.y1
       ) {
         const step = (fret.x1 - fret.x0) / SITAR_FRET_POSITIONS
-        const distance =
-          instrument.lineHand === 'Right' ? point.x - fret.x0 : fret.x1 - point.x
+        const distance = instrument.lineHand === 'Right' ? point.x - fret.x0 : fret.x1 - point.x
         const position = Math.max(
           0,
           Math.min(SITAR_FRET_POSITIONS - 1, Math.floor(distance / step)),
@@ -111,8 +107,11 @@ export function createPluckGesture(options: PluckGestureOptions): PluckGesture {
       })
       lastBend = semitones
     },
+    leave(time) {
+      if (active) options.emitOff({ id: active.id, time })
+      this.reset()
+    },
     reset() {
-      identities.reset()
       active = undefined
       currentPitch = undefined
       lastBend = undefined

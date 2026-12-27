@@ -1,10 +1,10 @@
-import type { HandFrame, Landmark } from '../contracts/types'
-import { createHandIdentityTracker } from './hands'
+import type { Landmark } from '../contracts/types'
+import { createHandIdentityTracker, expired, type VisionFrame } from './hands'
 
 export const ONE_EURO_MIN_CUTOFF_HZ = 1
 export const ONE_EURO_BETA = 20
 export const ONE_EURO_D_CUTOFF_HZ = 1
-export const TRACK_RESET_MS = 100
+export { TRACK_RESET_MS } from './hands'
 
 const alpha = (cutoffHz: number, elapsedSeconds: number) => {
   const timeConstant = 1 / (2 * Math.PI * cutoffHz)
@@ -52,7 +52,7 @@ interface LandmarkFilters {
 }
 
 export interface HandSmoother {
-  push(frame: HandFrame): HandFrame
+  push(frame: VisionFrame): VisionFrame
   reset(): void
 }
 
@@ -63,25 +63,29 @@ export function createHandSmoother(): HandSmoother {
 
   return {
     push(frame) {
-      const tracked = identities.update(frame.hands)
+      const tracked = frame.tracks ?? identities.update(frame.hands, frame.time)
+      for (const [id, time] of lastSeen)
+        if (expired(frame.time, time)) {
+          filters.delete(id)
+          lastSeen.delete(id)
+        }
+      const hands = tracked.map(({ id, hand }) => {
+        lastSeen.set(id, frame.time)
+        const handFilters =
+          filters.get(id) ??
+          hand.landmarks.map(() => ({ x: new OneEuroFilter(), y: new OneEuroFilter() }))
+        filters.set(id, handFilters)
+        const landmarks: Landmark[] = hand.landmarks.map((landmark, index) => ({
+          x: handFilters[index].x.filter(landmark.x, frame.time),
+          y: handFilters[index].y.filter(landmark.y, frame.time),
+          z: landmark.z,
+        }))
+        return { ...hand, landmarks }
+      })
       return {
         ...frame,
-        hands: tracked.map(({ id, hand }) => {
-          if ((frame.time - (lastSeen.get(id) ?? frame.time)) * 1_000 > TRACK_RESET_MS) {
-            filters.delete(id)
-          }
-          lastSeen.set(id, frame.time)
-          const handFilters =
-            filters.get(id) ??
-            hand.landmarks.map(() => ({ x: new OneEuroFilter(), y: new OneEuroFilter() }))
-          filters.set(id, handFilters)
-          const landmarks: Landmark[] = hand.landmarks.map((landmark, index) => ({
-            x: handFilters[index].x.filter(landmark.x, frame.time),
-            y: handFilters[index].y.filter(landmark.y, frame.time),
-            z: landmark.z,
-          }))
-          return { ...hand, landmarks }
-        }),
+        hands,
+        ...(frame.tracks ? { tracks: tracked.map(({ id }, i) => ({ id, hand: hands[i] })) } : {}),
       }
     },
     reset() {

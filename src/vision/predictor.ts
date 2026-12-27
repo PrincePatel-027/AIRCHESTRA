@@ -1,11 +1,7 @@
-import {
-  GHOST_WINDOW_MS,
-  PREDICT_HISTORY_MS,
-  PREDICT_HORIZON_MS,
-} from '../contracts/constants'
-import type { HitLog, HandFrame, NoteCancel, NoteEvent } from '../contracts/types'
+import { GHOST_WINDOW_MS, PREDICT_HISTORY_MS, PREDICT_HORIZON_MS } from '../contracts/constants'
+import type { HitLog, NoteCancel, NoteEvent } from '../contracts/types'
 import type { CrossingEvent } from './crossing'
-import { createHandIdentityTracker } from './hands'
+import { createHandIdentityTracker, expired, type VisionFrame } from './hands'
 import type { ResolvedInstrument, ResolvedLine } from './layouts'
 
 export const PREDICT_MIN_SAMPLES = 3
@@ -42,12 +38,11 @@ export interface PredictorOptions {
 }
 
 export interface Predictor {
-  push(frame: HandFrame, layout: ResolvedInstrument, crossings: readonly CrossingEvent[]): void
+  push(frame: VisionFrame, layout: ResolvedInstrument, crossings: readonly CrossingEvent[]): void
   reset(): void
 }
 
-const velocity = (speed: number) =>
-  0.1 + 0.9 * Math.max(0, Math.min(1, (speed - 0.6) / (3 - 0.6)))
+const velocity = (speed: number) => 0.1 + 0.9 * Math.max(0, Math.min(1, (speed - 0.6) / (3 - 0.6)))
 
 function solve3(matrix: number[][], values: number[]): [number, number, number] | null {
   const rows = matrix.map((row, index) => [...row, values[index]])
@@ -167,6 +162,9 @@ export function createPredictor(options: PredictorOptions): Predictor {
 
   return {
     push(frame, layout, crossings) {
+      for (const [key, samples] of histories) {
+        if (expired(frame.time, samples.at(-1)!.time)) histories.delete(key)
+      }
       const confirmedKeys = new Set<string>()
 
       for (const crossing of crossings) {
@@ -181,10 +179,7 @@ export function createPredictor(options: PredictorOptions): Predictor {
         }
 
         let prediction = pending.get(key)
-        if (
-          prediction &&
-          crossing.time > prediction.predictedTime + GHOST_WINDOW_MS / 1_000
-        ) {
+        if (prediction && crossing.time > prediction.predictedTime + GHOST_WINDOW_MS / 1_000) {
           ghost(prediction, frame.time)
           prediction = undefined
         }
@@ -246,7 +241,7 @@ export function createPredictor(options: PredictorOptions): Predictor {
         }
       }
 
-      const trackedHands = identities.update(frame.hands)
+      const trackedHands = frame.tracks ?? identities.update(frame.hands, frame.time)
       for (const { id: handId, hand } of trackedHands) {
         if (layout.lineHand !== 'any' && layout.lineHand !== hand.handedness) continue
         for (const point of layout.points) {
@@ -328,6 +323,9 @@ export function createPredictor(options: PredictorOptions): Predictor {
     reset() {
       identities.reset()
       histories.clear()
+      for (const prediction of pending.values()) {
+        if (prediction.emitted) options.emitCancel({ id: prediction.id, time: options.now() })
+      }
       pending.clear()
     },
   }

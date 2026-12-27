@@ -8,12 +8,7 @@ import { perfToAudio } from '../../contracts/clock'
 import { CAMERA_HEIGHT, CAMERA_WIDTH, TARGET_FPS } from '../../contracts/constants'
 import type { HandFrame } from '../../contracts/types'
 import { createHandIdentityTracker } from '../hands'
-import {
-  analyseSpike,
-  createSpikeClick,
-  decodePcm16MonoWav,
-  parseSpikeCsv,
-} from './analyse'
+import { analyseSpike, createSpikeClick, decodePcm16MonoWav, parseSpikeCsv } from './analyse'
 
 interface PreviousPoint {
   x: number
@@ -153,8 +148,7 @@ function startFrameLoop(
       if (!category) return []
       return [
         {
-          handedness:
-            category.categoryName === 'Left' ? ('Right' as const) : ('Left' as const),
+          handedness: category.categoryName === 'Left' ? ('Right' as const) : ('Left' as const),
           landmarks: landmarks.map((landmark) => ({
             x: 1 - landmark.x,
             y: landmark.y,
@@ -165,7 +159,9 @@ function startFrameLoop(
       ]
     })
 
-    for (const { id, hand } of handIdentities.update(hands)) {
+    const tracked = handIdentities.update(hands, timeMs / 1000)
+    for (const id of previous.keys()) if (!tracked.some((t) => t.id === id)) previous.delete(id)
+    for (const { id, hand } of tracked) {
       const point = hand.landmarks[8]
       if (!point) continue
 
@@ -183,9 +179,7 @@ function startFrameLoop(
           const clickStart = startClick(ctx, click)
           rows.push({
             tap: rows.length,
-            ...(metadata.captureTime === undefined
-              ? {}
-              : { captureTime: metadata.captureTime }),
+            ...(metadata.captureTime === undefined ? {} : { captureTime: metadata.captureTime }),
             presentationTime: metadata.presentationTime,
             confirmedTime,
             clickStart,

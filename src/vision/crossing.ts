@@ -1,6 +1,6 @@
 import type { InstrumentDef, Line } from '../contracts/instruments'
-import type { HandFrame, Velocity } from '../contracts/types'
-import { createHandIdentityTracker } from './hands'
+import type { Velocity } from '../contracts/types'
+import { createHandIdentityTracker, expired, type VisionFrame } from './hands'
 
 export const CROSSING_SPEED_FLOOR = 0.6
 export const REARM_DISTANCE = 0.03
@@ -26,7 +26,7 @@ interface CrossingState {
 }
 
 export interface CrossingDetector {
-  push(frame: HandFrame, instrument: InstrumentDef): CrossingEvent[]
+  push(frame: VisionFrame, instrument: InstrumentDef): CrossingEvent[]
   reset(): void
 }
 
@@ -41,7 +41,8 @@ export function createCrossingDetector(): CrossingDetector {
     push(frame, instrument) {
       if (instrument.gesture === 'continuous') return []
       const events: CrossingEvent[] = []
-      const hands = identities.update(frame.hands)
+      for (const [key, state] of states) if (expired(frame.time, state.time)) states.delete(key)
+      const hands = frame.tracks ?? identities.update(frame.hands, frame.time)
 
       for (const { id, hand } of hands) {
         if (instrument.lineHand !== 'any' && instrument.lineHand !== hand.handedness) continue
@@ -76,11 +77,7 @@ export function createCrossingDetector(): CrossingDetector {
                 const crossingX = previous.x + ratio * (point.x - previous.x)
                 const elapsed = frame.time - previous.time
                 const speed = Math.abs(point.y - previous.y) / elapsed
-                if (
-                  crossingX >= line.x0 &&
-                  crossingX < line.x1 &&
-                  speed >= CROSSING_SPEED_FLOOR
-                ) {
+                if (crossingX >= line.x0 && crossingX < line.x1 && speed >= CROSSING_SPEED_FLOOR) {
                   events.push({
                     handId: id,
                     handedness: hand.handedness,

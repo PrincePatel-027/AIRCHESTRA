@@ -1,12 +1,5 @@
 import { degreeToMidi, type Rect } from '../../contracts/instruments'
-import type {
-  ControlChange,
-  HandFrame,
-  NoteEvent,
-  NoteOff,
-  PitchBend,
-} from '../../contracts/types'
-import { createHandIdentityTracker } from '../hands'
+import type { ControlChange, HandFrame, NoteEvent, NoteOff, PitchBend } from '../../contracts/types'
 import type { ResolvedInstrument } from '../layouts'
 import { TRACK_RESET_MS } from '../smoothing'
 
@@ -31,7 +24,6 @@ export interface ContinuousGesture {
 }
 
 export function createContinuousGesture(options: ContinuousGestureOptions): ContinuousGesture {
-  const identities = createHandIdentityTracker()
   let activeId: string | undefined
   let lastPitchTime: number | undefined
   let volume = DEFAULT_THEREMIN_VOLUME
@@ -52,13 +44,13 @@ export function createContinuousGesture(options: ContinuousGestureOptions): Cont
       const volumeRect = instrument.rects.find((rect) => rect.id === 'volume')
       if (!pitchRect || !volumeRect) return
 
-      const tracked = identities.update(frame.hands)
       const pitchHandedness = instrument.lineHand
       const volumeHandedness = pitchHandedness === 'Right' ? 'Left' : 'Right'
-      const pitchPoint = tracked.find(({ hand }) => hand.handedness === pitchHandedness)?.hand
-        .landmarks[instrument.points[0]]
-      const volumePoint = tracked.find(({ hand }) => hand.handedness === volumeHandedness)?.hand
-        .landmarks[instrument.points[0]]
+      const pitchPoint = frame.hands.find((hand) => hand.handedness === pitchHandedness)?.landmarks[
+        instrument.points[0]
+      ]
+      const volumePoint = frame.hands.find((hand) => hand.handedness === volumeHandedness)
+        ?.landmarks[instrument.points[0]]
 
       if (volumePoint && contains(volumeRect, volumePoint)) {
         volume = Math.max(
@@ -114,10 +106,7 @@ export function createContinuousGesture(options: ContinuousGestureOptions): Cont
 
       const semitones = Math.max(
         -12,
-        Math.min(
-          12,
-          -12 + (24 * (pitchRect.y1 - pitchPoint.y)) / (pitchRect.y1 - pitchRect.y0),
-        ),
+        Math.min(12, -12 + (24 * (pitchRect.y1 - pitchPoint.y)) / (pitchRect.y1 - pitchRect.y0)),
       )
       options.emitBend({
         instrument: 'theremin',
@@ -130,7 +119,6 @@ export function createContinuousGesture(options: ContinuousGestureOptions): Cont
       stop(time)
     },
     reset() {
-      identities.reset()
       activeId = undefined
       lastPitchTime = undefined
       volume = DEFAULT_THEREMIN_VOLUME

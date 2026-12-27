@@ -1,12 +1,12 @@
 import type {
   ControlChange,
   HitLog,
-  HandFrame,
   NoteCancel,
   NoteEvent,
   NoteOff,
   PitchBend,
 } from '../contracts/types'
+import { createHandIdentityTracker, type VisionFrame } from './hands'
 import { createCrossingDetector } from './crossing'
 import { createContinuousGesture } from './gestures/continuous'
 import { createPluckGesture } from './gestures/pluck'
@@ -29,15 +29,16 @@ export interface VisionEngineOptions {
 }
 
 export interface VisionEngine {
-  push(frame: HandFrame): void
+  push(frame: VisionFrame): void
   reset(): void
   stop(): void
 }
 
 export function createVisionEngine(options: VisionEngineOptions): VisionEngine {
+  const identities = createHandIdentityTracker()
   const smoother = createHandSmoother()
   const crossing = createCrossingDetector()
-  const layouts = options.layoutResolver ?? createLayoutResolver()
+  const layouts = options.layoutResolver ?? createLayoutResolver(undefined, clearGestures)
   const strum = createStrumGesture()
   const pluck = createPluckGesture({
     emitOff: options.emitOff,
@@ -65,10 +66,31 @@ export function createVisionEngine(options: VisionEngineOptions): VisionEngine {
     emitLog: options.emitLog,
   })
 
+  let lastLayout = ''
+  function clearGestures() {
+    predictor.reset()
+    crossing.reset()
+    strum.reset()
+    pluck.leave(options.now())
+    continuous.leave(options.now())
+    continuous.reset()
+    lastLayout = ''
+  }
+  function reset() {
+    clearGestures()
+    identities.reset()
+    smoother.reset()
+  }
   return {
     push(frame) {
-      const smoothed = smoother.push(frame)
+      const tracks = frame.tracks ?? identities.update(frame.hands, frame.time)
+      const smoothed = smoother.push({ ...frame, tracks })
       const baseLayout = layouts.current()
+      const signature = [baseLayout.id, baseLayout.key, baseLayout.scale, baseLayout.lineHand].join(
+        '/',
+      )
+      if (lastLayout && signature !== lastLayout) clearGestures()
+      lastLayout = signature
       if (baseLayout.id === 'theremin') {
         continuous.push(smoothed, baseLayout)
         return
@@ -83,21 +105,9 @@ export function createVisionEngine(options: VisionEngineOptions): VisionEngine {
       predictor.push(smoothed, layout, crossing.push(smoothed, layout))
       if (layout.id === 'sitar') pluck.afterFrame(smoothed.time)
     },
-    reset() {
-      smoother.reset()
-      crossing.reset()
-      strum.reset()
-      pluck.reset()
-      continuous.reset()
-      predictor.reset()
-    },
+    reset,
     stop() {
-      smoother.reset()
-      crossing.reset()
-      strum.reset()
-      pluck.reset()
-      continuous.reset()
-      predictor.reset()
+      reset()
       layouts.stop()
     },
   }

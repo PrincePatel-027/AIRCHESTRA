@@ -3,7 +3,7 @@ import type { HandLandmarkerResult } from '@mediapipe/tasks-vision'
 import { FRAME_LAG_MS } from '../contracts/constants'
 import type { HandFrame, VisionStats } from '../contracts/types'
 import { perfToAudio } from '../contracts/clock'
-import { createHandIdentityTracker } from './hands'
+import { createHandIdentityTracker, type TrackedHand } from './hands'
 
 type TimeSource = HandFrame['timeSource']
 
@@ -16,7 +16,7 @@ export interface VisionTrackerOptions {
   video: HTMLVideoElement
   ctx: AudioContext
   landmarker: VisionLandmarker
-  emitHandFrame(frame: HandFrame): void
+  emitHandFrame(frame: HandFrame, tracks: TrackedHand[]): void
   emitVisionStats(stats: VisionStats): void
   onRecordedFrame?(frame: HandFrame, metadata: VideoFrameCallbackMetadata): void
   now?: () => number
@@ -102,12 +102,14 @@ export function startVisionTracker(options: VisionTrackerOptions): () => void {
     totalTrackingMs += now() - trackingStartedAt
     processedFrames += 1
 
+    const time = perfToAudio(options.ctx, timestampMs)
+    const tracks = handIdentities.update(toHands(result), time)
     const frame: HandFrame = {
-      time: perfToAudio(options.ctx, timestampMs),
+      time,
       timeSource,
-      hands: handIdentities.update(toHands(result)).map((tracked) => tracked.hand),
+      hands: tracks.map((tracked) => tracked.hand),
     }
-    options.emitHandFrame(frame)
+    options.emitHandFrame(frame, tracks)
     options.onRecordedFrame?.(frame, metadata)
     emitStatsIfReady(callbackNow)
   }

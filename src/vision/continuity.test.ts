@@ -1,0 +1,84 @@
+import { expect, it } from 'vitest'
+import { bus } from '../contracts/bus'
+import type { HandFrame, NoteCancel, NoteEvent } from '../contracts/types'
+import { createVisionEngine } from './engine'
+import { createHandIdentityTracker } from './hands'
+
+function hand(x: number, y: number, handedness: 'Left' | 'Right' = 'Right') {
+  return { handedness, score: 0.95, landmarks: Array.from({ length: 21 }, () => ({ x, y, z: 0 })) }
+}
+function frame(time: number, ...hands: HandFrame['hands']): HandFrame {
+  return { time, timeSource: 'captureTime', hands }
+}
+function setup(predict = false) {
+  const notes: NoteEvent[] = [],
+    cancels: NoteCancel[] = []
+  const engine = createVisionEngine({
+    predict,
+    id: () => String(notes.length + 1),
+    now: () => 0.06,
+    emitNote: (n) => notes.push(n),
+    emitCancel: (c) => cancels.push(c),
+    emitLog: () => {},
+    emitOff: () => {},
+    emitControl: () => {},
+    emitBend: () => {},
+  })
+  return { engine, notes, cancels }
+}
+for (const predict of [false, true]) {
+  it('preserves two close simultaneous tabla hits with prediction ' + predict, () => {
+    const { engine, notes } = setup(predict)
+    try {
+      engine.push(frame(0, hand(0.641, 0.65, 'Left'), hand(0.671, 0.65)))
+      engine.push(frame(0.05, hand(0.671, 0.77), hand(0.641, 0.77, 'Left')))
+      expect(notes.map((n) => n.note).sort()).toEqual([61, 62])
+      expect(notes[0].time).toBeCloseTo(notes[1].time)
+      expect(new Set(notes.map((n) => n.id)).size).toBe(2)
+    } finally {
+      engine.stop()
+    }
+  })
+}
+it('preserves identities through rapid movement and a short dropout, then expires', () => {
+  const t = createHandIdentityTracker()
+  const id = t.update([hand(0.4, 0.3)], 0)[0].id
+  expect(t.update([hand(0.4, 0.56)], 0.035)[0].id).toBe(id)
+  expect(t.update([], 0.06)).toEqual([])
+  expect(t.update([hand(0.4, 0.58, 'Left')], 0.09)[0].id).toBe(id)
+  expect(t.update([hand(0.4, 0.58)], 0.21)[0].id).not.toBe(id)
+})
+it('associates crossing hands by motion even when input order changes', () => {
+  const t = createHandIdentityTracker()
+  const pair = (a: number, b: number) => [hand(a, 0.5, 'Left'), hand(b, 0.5)]
+  const initial = t.update(pair(0.32, 0.68), 0)
+  t.update(pair(0.45, 0.55), 0.04)
+  const crossed = t.update(pair(0.57, 0.43).reverse(), 0.08)
+  expect(crossed.map((h) => h.id)).toEqual(initial.map((h) => h.id).reverse())
+})
+it('does not interpolate a phantom strike across stale frames', () => {
+  const { engine, notes } = setup()
+  engine.push(frame(0, hand(0.6, 0.56)))
+  engine.push(frame(0.15, hand(0.6, 0.8)))
+  expect(notes).toHaveLength(0)
+  engine.stop()
+})
+for (const action of ['switch', 'stop', 'reset']) {
+  it('cancels a scheduled hit on ' + action + ' before another frame arrives', () => {
+    const { engine, notes, cancels } = setup(true)
+    for (const [t, y] of [
+      [0, 0.4],
+      [0.025, 0.45],
+      [0.05, 0.5],
+    ])
+      engine.push(frame(t, hand(0.57, y)))
+    expect(notes).toHaveLength(1)
+    expect(notes[0].predicted).toBe(true)
+    if (action === 'switch') bus.emit('instrument:select', { instrument: 'theremin' })
+    else if (action === 'stop') engine.stop()
+    else engine.reset()
+    expect(cancels).toEqual([{ id: notes[0].id, time: 0.06 }])
+    engine.stop()
+    expect(cancels).toHaveLength(1)
+  })
+}

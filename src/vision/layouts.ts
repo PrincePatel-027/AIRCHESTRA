@@ -1,5 +1,10 @@
 import { bus } from '../contracts/bus'
-import { DEFAULT_KEY, DEFAULT_MIRROR_HANDS, DEFAULT_SCALE, ENABLED_INSTRUMENTS } from '../contracts/constants'
+import {
+  DEFAULT_KEY,
+  DEFAULT_MIRROR_HANDS,
+  DEFAULT_SCALE,
+  ENABLED_INSTRUMENTS,
+} from '../contracts/constants'
 import {
   INSTRUMENTS,
   degreeToMidi,
@@ -67,15 +72,19 @@ export interface LayoutResolver {
 
 export function createLayoutResolver(
   initialInstrument: PlayableInstrumentId = ENABLED_INSTRUMENTS[0],
+  onChange?: () => void,
 ): LayoutResolver {
   let instrument = initialInstrument
   let key = DEFAULT_KEY
   let scale = DEFAULT_SCALE
   let mirrorHands = DEFAULT_MIRROR_HANDS
   const stopInstrument = bus.on('instrument:select', (selection) => {
+    if (selection.instrument !== instrument) onChange?.()
     instrument = selection.instrument
   })
   const stopTransport = bus.on('transport:state', (transport) => {
+    if (key !== transport.key || scale !== transport.scale || mirrorHands !== transport.mirrorHands)
+      onChange?.()
     key = transport.key
     scale = transport.scale
     mirrorHands = transport.mirrorHands
