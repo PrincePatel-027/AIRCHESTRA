@@ -273,3 +273,21 @@ describe('trial report', () => {
     expect(run().report()!.counts).toBeUndefined()
   })
 })
+
+it('keeps the completed target and phase when a late release arrives during the next preparation', () => {
+  const machine = createTrialMachine(() => ({ center: 0.7, travel: 0.025 }))
+  machine.arm(60)
+  machine.observe(0, { hands: 1, pressed: false })
+  machine.observe(0.2, { hands: 1, pressed: false })
+  machine.start(0.2)
+  machine.noteOn({ id: 'old', note: 60, time: 0.24 })
+  machine.finish(0.28)
+  machine.arm(62)
+  machine.noteOff({ id: 'old', time: 0.3 })
+  expect(machine.report()).toMatchObject({
+    target: 60,
+    phase: 'finished',
+    matchedReleases: 1,
+    pendingReleases: [],
+  })
+})

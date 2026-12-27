@@ -1,20 +1,27 @@
+import { PAD_TOP, PAD_BOTTOM, FRET_COUNT } from './playable'
+import type { LabCheckState } from './checks'
 import type { ResolvedInstrument } from '../layouts'
 import type { TrackedHand } from '../hands'
 import { TIPS, type FingerView } from '../gestures/keys'
 
-function drawInstrumentZones(g: CanvasRenderingContext2D, layout: ResolvedInstrument) {
+function drawInstrumentZones(
+  g: CanvasRenderingContext2D,
+  layout: ResolvedInstrument,
+  state?: LabCheckState,
+  playing?: Set<number>,
+) {
   if (layout.id === 'keys') return
   const { width: w, height: h } = g.canvas
   g.font = '600 16px system-ui'
   g.textAlign = 'center'
   g.textBaseline = 'middle'
   if (layout.gesture === 'strike') {
-    const zoneHeight = Math.max(34, h * 0.075)
+    const zoneHeight = state ? h * (PAD_BOTTOM - PAD_TOP) : Math.max(34, h * 0.075)
     for (const line of layout.lines) {
       const x = line.x0 * w
-      const y = line.y * h
+      const y = state ? PAD_BOTTOM * h : line.y * h
       const width = (line.x1 - line.x0) * w
-      g.fillStyle = '#102d27b8'
+      g.fillStyle = state && playing?.has(line.resolvedNote!) ? '#b36c168f' : '#102d27b8'
       g.fillRect(x, y - zoneHeight, width, zoneHeight)
       g.strokeStyle = '#80efc0'
       g.lineWidth = 2
@@ -28,8 +35,8 @@ function drawInstrumentZones(g: CanvasRenderingContext2D, layout: ResolvedInstru
     const x0 = line.x0 * w
     const x1 = line.x1 * w
     const y = line.y * h
-    g.strokeStyle = '#80efc0'
-    g.lineWidth = 4
+    g.strokeStyle = playing?.has(line.resolvedNote!) ? '#ffbe65' : '#80efc0'
+    g.lineWidth = state ? 6 : 4
     g.beginPath()
     g.moveTo(x0, y)
     g.lineTo(x1, y)
@@ -42,13 +49,46 @@ function drawInstrumentZones(g: CanvasRenderingContext2D, layout: ResolvedInstru
     const y = rect.y0 * h
     const width = (rect.x1 - rect.x0) * w
     const rectHeight = (rect.y1 - rect.y0) * h
-    g.fillStyle = '#102d278c'
+    if (state && layout.id === 'sitar' && rect.id === 'fret') {
+      for (let i = 0; i < FRET_COUNT; i++) {
+        const cell = width / FRET_COUNT
+        g.fillStyle = state.sitarFret === i ? '#bc8a35d9' : '#102d27be'
+        g.fillRect(x + i * cell, y, cell, rectHeight)
+        g.strokeStyle = '#80efc0'
+        g.strokeRect(x + i * cell, y, cell, rectHeight)
+        g.fillStyle = '#fff'
+        g.fillText(String(i + 1), x + (i + 0.5) * cell, y + rectHeight / 2)
+      }
+      continue
+    }
+    g.fillStyle =
+      state && layout.id === 'guitar' && rect.degree === state.guitarChordDegree
+        ? '#bc8a35b8'
+        : '#102d278c'
     g.fillRect(x, y, width, rectHeight)
     g.strokeStyle = '#80efc0'
     g.lineWidth = 2
     g.strokeRect(x, y, width, rectHeight)
     g.fillStyle = '#e9fff5'
-    g.fillText(rect.label, x + width / 2, y + rectHeight / 2)
+    g.fillText(
+      state && layout.id === 'guitar' ? 'Chord ' + rect.label : rect.label,
+      x + width / 2,
+      y + rectHeight / 2,
+    )
+    if (state && layout.id === 'theremin') {
+      g.fillStyle = '#e9fff5'
+      g.fillText(rect.id === 'pitch' ? 'Higher ↑' : 'Louder ↑', x + width / 2, y + 20)
+      g.fillText(rect.id === 'pitch' ? 'Lower ↓' : 'Softer ↓', x + width / 2, y + rectHeight - 20)
+      if (rect.id === 'volume') {
+        g.fillStyle = '#80efc066'
+        g.fillRect(
+          x,
+          y + rectHeight * (1 - state.thereminVolume),
+          width,
+          rectHeight * state.thereminVolume,
+        )
+      }
+    }
   }
 }
 
@@ -58,10 +98,12 @@ export function drawHands(
   tracks: TrackedHand[],
   view?: FingerView[],
   layout?: ResolvedInstrument,
+  state?: LabCheckState,
+  playing?: Set<number>,
 ) {
   const { width: w, height: h } = g.canvas
   g.clearRect(0, 0, w, h)
-  if (layout) drawInstrumentZones(g, layout)
+  if (layout) drawInstrumentZones(g, layout, state, playing)
   for (const { id, hand } of tracks) {
     const p = hand.landmarks
     g.strokeStyle = '#0b2e29'
@@ -82,7 +124,7 @@ export function drawHands(
       g.fillStyle =
         finger?.state === 'down'
           ? '#ffbe65'
-          : (!view && isTip) || finger?.state === 'ready'
+          : (!view && (state ? i === 8 : isTip)) || finger?.state === 'ready'
             ? '#80efc0'
             : '#fafafa'
       g.beginPath()

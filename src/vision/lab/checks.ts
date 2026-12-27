@@ -8,6 +8,7 @@ import type {
   PlayableInstrumentId,
 } from '../../contracts/types'
 import type { ResolvedInstrument } from '../layouts'
+import { FRET_COUNT } from './playable'
 import type { TrialCounts } from './trial'
 
 const SITAR_FRET_POSITIONS = 15
@@ -93,14 +94,16 @@ export function createLabChecks() {
       sitarFret = 'open'
       return
     }
-    const step = (fret.x1 - fret.x0) / SITAR_FRET_POSITIONS
+    const positions = fret.x1 === 0.49 ? FRET_COUNT : SITAR_FRET_POSITIONS
+    const step = (fret.x1 - fret.x0) / positions
     const distance = layout.lineHand === 'Right' ? point.x - fret.x0 : fret.x1 - point.x
-    sitarFret = Math.max(0, Math.min(SITAR_FRET_POSITIONS - 1, Math.floor(distance / step)))
+    sitarFret = Math.max(0, Math.min(positions - 1, Math.floor(distance / step)))
   }
 
   function guitarNote(event: NoteEvent, layout: ResolvedInstrument) {
     const index = layout.lines.findIndex((line) => line.resolvedNote === event.note)
     if (index < 0) return
+    if (lastGuitarEvent && event.time - lastGuitarEvent.time > 0.42) finishGuitarGroup()
     if (
       lastGuitarEvent?.index === index &&
       event.time - lastGuitarEvent.time >= 0 &&
@@ -256,7 +259,7 @@ export function createLabChecks() {
       if (instrument === 'guitar')
         return `Chord ${guitarChord} · last strum ${guitarStrumDirection ?? '—'}`
       if (instrument === 'sitar')
-        return `Fret ${sitarFret} · bend ${sitarBend === undefined ? '—' : sitarBend.toFixed(2) + ' st'}`
+        return `Fret ${sitarFret === 'open' ? 'open' : sitarFret + 1} · bend ${sitarBend === undefined ? '—' : sitarBend.toFixed(2) + ' st'}`
       if (instrument === 'theremin')
         return `Pitch ${thereminPitch === undefined ? '—' : thereminPitch.toFixed(2) + ' MIDI'} · volume ${thereminVolume.toFixed(2)}`
       return ''

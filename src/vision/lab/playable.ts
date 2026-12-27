@@ -1,0 +1,261 @@
+import type {
+  NoteEvent,
+  NoteOff,
+  PitchBend,
+  ControlChange,
+  PlayableInstrumentId,
+} from '../../contracts/types'
+import { degreeToMidi } from '../../contracts/instruments'
+import { DEFAULT_KEY, DEFAULT_SCALE } from '../../contracts/constants'
+import { resolveInstrumentLayout, type ResolvedInstrument } from '../layouts'
+import { expired, type VisionFrame } from '../hands'
+
+export const PAD_TOP = 0.48
+export const PAD_BOTTOM = 0.8
+export const FRET_COUNT = 7
+type Point = { x: number; y: number }
+type Sample = Point & { time: number }
+type TrackState = {
+  last: Sample
+  anchor: Sample
+  locked: boolean
+  bottom: number
+  sides: Map<string, number>
+}
+type Events = {
+  id(): string
+  emitNote(e: NoteEvent): void
+  emitOff(e: NoteOff): void
+  emitBend(e: PitchBend): void
+  emitControl(e: ControlChange): void
+}
+const clamp = (v: number) => Math.max(0, Math.min(1, v))
+const contains = (r: { x0: number; x1: number; y0: number; y1: number }, p: Point) =>
+  p.x >= r.x0 && p.x < r.x1 && p.y >= r.y0 && p.y < r.y1
+export const fretNote = (position: number) => degreeToMidi(DEFAULT_KEY, DEFAULT_SCALE, position - 3)
+
+// Lab layouts deliberately differ from frozen instrument geometry. Production stays unchanged.
+export function playableLayout(id: PlayableInstrumentId, chord = 0): ResolvedInstrument {
+  const l = resolveInstrumentLayout(id, DEFAULT_KEY, DEFAULT_SCALE, false, chord)
+  if (id === 'tabla' || id === 'drumkit')
+    return {
+      ...l,
+      lines: l.lines.map((line, i) => ({
+        ...line,
+        x0: 0.04 + (i * 0.92) / l.lines.length,
+        x1: 0.04 + ((i + 1) * 0.92) / l.lines.length,
+        y: 0.64,
+      })),
+    }
+  if (id === 'sitar')
+    return {
+      ...l,
+      rects: l.rects.map((r) => ({ ...r, x0: 0.04, x1: 0.49, y0: 0.28, y1: 0.6 })),
+      lines: l.lines.map((r) => ({ ...r, x0: 0.53, x1: 0.96, y: 0.58 })),
+    }
+  if (id === 'guitar')
+    return {
+      ...l,
+      lines: l.lines.map((r, i) => ({ ...r, x0: 0.52, x1: 0.96, y: 0.34 + i * 0.07 })),
+      rects: l.rects.map((r) => ({ ...r, x0: 0.04, x1: 0.4 })),
+    }
+  return l
+}
+
+// Spatial roles avoid requiring a particular MediaPipe handedness label.
+export function spatialFrame(frame: VisionFrame): VisionFrame {
+  const tracks = (frame.tracks ?? []).map((t) => ({
+    ...t,
+    hand: {
+      ...t.hand,
+      handedness: t.hand.landmarks[8].x < 0.5 ? ('Left' as const) : ('Right' as const),
+    },
+  }))
+  // Only one hand controls each side, prefer the one farther inside its half.
+  const sorted = [...tracks].sort(
+    (a, b) => Math.abs(b.hand.landmarks[8].x - 0.5) - Math.abs(a.hand.landmarks[8].x - 0.5),
+  )
+  return {
+    ...frame,
+    tracks,
+    hands: (['Left', 'Right'] as const).flatMap(
+      (s) => sorted.find((t) => t.hand.handedness === s)?.hand ?? [],
+    ),
+  }
+}
+
+export function createPlayable(events: Events) {
+  const states = new Map<number, TrackState>()
+  let active: { id: string; note: number; hand: number; time: number } | undefined
+  let volume = 0.8
+  let lastInstrument: PlayableInstrumentId | undefined
+  const off = (time: number) => {
+    if (active) {
+      events.emitOff({ id: active.id, time })
+      active = undefined
+    }
+  }
+  const reset = (time: number) => {
+    off(time)
+    states.clear()
+    volume = 0.8
+    lastInstrument = undefined
+  }
+  const start = (
+    instrument: PlayableInstrumentId,
+    note: number,
+    time: number,
+    velocity: number,
+  ) => {
+    const id = events.id()
+    events.emitNote({ id, note, time, velocity, instrument, source: 'gesture' })
+    return id
+  }
+  return {
+    reset,
+    push(frame: VisionFrame, layout: ResolvedInstrument) {
+      if (lastInstrument !== layout.id) {
+        reset(frame.time)
+        lastInstrument = layout.id
+      }
+      const time = frame.time,
+        tracks = frame.tracks ?? []
+      for (const [id, state] of states) if (expired(time, state.last.time)) states.delete(id)
+      const side = spatialFrame(frame)
+      const right = side.hands.find((h) => h.handedness === 'Right')
+      const left = side.hands.find((h) => h.handedness === 'Left')
+      const rightTrack = right && tracks.find((t) => t.hand.landmarks === right.landmarks)
+      const fret = layout.rects.find((r) => r.id === 'fret')
+      const fretTip = left?.landmarks[8]
+      const fretPosition =
+        fret && fretTip && contains(fret, fretTip)
+          ? clamp((fretTip.x - fret.x0) / (fret.x1 - fret.x0)) * FRET_COUNT
+          : undefined
+      const selectedFret =
+        fretPosition === undefined ? 0 : Math.min(FRET_COUNT - 1, Math.floor(fretPosition))
+      if (layout.id === 'theremin') {
+        const pitchRect = layout.rects.find((r) => r.id === 'pitch')!,
+          volumeRect = layout.rects.find((r) => r.id === 'volume')!
+        const p = right?.landmarks[8],
+          v = left?.landmarks[8]
+        if (v && contains(volumeRect, v))
+          volume = clamp((volumeRect.y1 - v.y) / (volumeRect.y1 - volumeRect.y0))
+        events.emitControl({ instrument: 'theremin', param: 'volume', value: volume, time })
+        if (p && rightTrack && contains(pitchRect, p)) {
+          if (active && active.hand !== rightTrack.id) off(time)
+          if (!active) {
+            const note = degreeToMidi(layout.key, layout.scale, 0)
+            active = { note, id: start('theremin', note, time, 0.8), hand: rightTrack.id, time }
+          }
+          active.time = time
+          events.emitBend({
+            instrument: 'theremin',
+            noteId: active.id,
+            semitones: -12 + 24 * clamp((pitchRect.y1 - p.y) / (pitchRect.y1 - pitchRect.y0)),
+            time,
+          })
+        } else if (active && (right || expired(time, active.time))) off(time)
+        return
+      }
+      if (layout.id === 'sitar' && active) {
+        if (!rightTrack || rightTrack.id !== active.hand) {
+          if (expired(time, active.time)) off(time)
+        } else {
+          active.time = time
+          const p = right!.landmarks[8]
+          if (p.x < 0.5 || p.x > 0.98 || p.y < 0.18 || p.y > 0.94) off(time)
+          else if (fretPosition !== undefined) {
+            const pos = Math.max(0, Math.min(FRET_COUNT - 1, fretPosition - 0.5)),
+              lower = Math.floor(pos)
+            const pitch =
+              fretNote(lower) +
+              (pos - lower) * (fretNote(Math.min(lower + 1, FRET_COUNT - 1)) - fretNote(lower))
+            events.emitBend({
+              instrument: 'sitar',
+              noteId: active.id,
+              semitones: pitch - active.note,
+              time,
+            })
+          }
+        }
+      }
+      for (const { id, hand } of tracks) {
+        const p = hand.landmarks[8],
+          sample = { x: p.x, y: p.y, time }
+        const state = states.get(id)
+        if (!state) {
+          states.set(id, {
+            last: sample,
+            anchor: sample,
+            locked: false,
+            bottom: p.y,
+            sides: new Map(),
+          })
+          continue
+        }
+        const previous = state.last
+        state.last = sample
+        if (time <= previous.time) continue
+        if (layout.id === 'tabla' || layout.id === 'drumkit') {
+          if (state.locked) {
+            state.bottom = Math.max(state.bottom, p.y)
+            if (state.bottom - p.y >= 0.025) {
+              state.locked = false
+              state.anchor = sample
+            }
+            continue
+          }
+          if (time - state.anchor.time > 0.18) state.anchor = previous
+          if (p.y < state.anchor.y) state.anchor = sample
+          const travel = p.y - state.anchor.y
+          const pad = layout.lines.find((l) => p.x >= l.x0 && p.x < l.x1)
+          if (
+            pad?.resolvedNote !== undefined &&
+            p.y >= PAD_TOP &&
+            p.y <= PAD_BOTTOM &&
+            travel >= 0.027 &&
+            p.y > previous.y
+          ) {
+            start(layout.id, pad.resolvedNote, time, Math.min(1, 0.42 + travel * 5))
+            state.locked = true
+            state.bottom = p.y
+          }
+          continue
+        }
+        if (!rightTrack || id !== rightTrack.id) {
+          state.sides.clear()
+          continue
+        }
+        // Crossings are interpolated on the actual visible string. Hysteresis prevents
+        // jitter at a line from replaying it. Slow deliberate sweeps work too.
+        const crossings: { index: number; ratio: number }[] = []
+        for (const [index, line] of layout.lines.entries()) {
+          const last = state.sides.get(line.id) ?? (previous.y < line.y ? 1 : -1)
+          const down = previous.y < line.y && p.y >= line.y && last === 1
+          const up = previous.y > line.y && p.y <= line.y && last === -1
+          if (down || up) {
+            const ratio = (line.y - previous.y) / (p.y - previous.y)
+            const x = previous.x + ratio * (p.x - previous.x)
+            if (x >= line.x0 && x < line.x1) {
+              crossings.push({ index, ratio })
+              state.sides.set(line.id, 0)
+            }
+          }
+          if (p.y < line.y - 0.018) state.sides.set(line.id, 1)
+          if (p.y > line.y + 0.018) state.sides.set(line.id, -1)
+        }
+        crossings.sort((a, b) => a.ratio - b.ratio)
+        for (const { index } of crossings) {
+          if (layout.id === 'guitar') {
+            const note = layout.lines[index].resolvedNote
+            if (note !== undefined) start('guitar', note, time, 0.65)
+          } else if (layout.id === 'sitar') {
+            off(time)
+            const note = fretNote(selectedFret)
+            active = { id: start('sitar', note, time, 0.75), note, hand: id, time }
+          }
+        }
+      }
+    },
+  }
+}

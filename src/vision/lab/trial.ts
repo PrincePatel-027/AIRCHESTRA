@@ -185,7 +185,17 @@ export function createTrialMachine(
       const entry = entries.get(event.id)
       if (!entry || entry.release !== undefined) return false
       entry.release = event.time
-      sync()
+      if (phase === 'running') sync()
+      else if (kept) {
+        const update = (e: TrialEntry) => (e.id === event.id ? { ...e, release: event.time } : e)
+        kept = {
+          ...kept,
+          targetStarts: kept.targetStarts.map(update),
+          otherStarts: kept.otherStarts.map(update),
+          matchedReleases: kept.matchedReleases + 1,
+          pendingReleases: kept.pendingReleases.filter((id) => id !== event.id),
+        }
+      }
       return true
     },
     finish(time: number) {

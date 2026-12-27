@@ -210,3 +210,25 @@ describe('theremin lab check', () => {
     expect(test.checks.state().thereminVolume).toBeCloseTo(0.8125, 12)
   })
 })
+
+it('does not combine isolated strings into a complete chord set', () => {
+  const checks = createLabChecks()
+  const layout = resolveInstrumentLayout('guitar', 'C', 'major', false)
+  checks.select('guitar')
+  checks.begin('guitar')
+  for (const [i, line] of layout.lines.entries()) {
+    checks.noteOn(
+      {
+        id: String(i),
+        note: line.resolvedNote!,
+        instrument: 'guitar',
+        velocity: 0.8,
+        time: i * 5,
+        source: 'gesture',
+      },
+      layout,
+    )
+  }
+  checks.end()
+  expect(checks.counts().chordSets).toBe(0)
+})

@@ -6,6 +6,8 @@ import {
   SAMPLE_RATE,
   TARGET_FPS,
 } from '../../contracts/constants'
+import { createPlayable, playableLayout, spatialFrame, fretNote, FRET_COUNT } from './playable'
+import type { VisionEngineOptions } from '../engine'
 import { degreeToMidi } from '../../contracts/instruments'
 import type { ControlChange, PitchBend, PlayableInstrumentId } from '../../contracts/types'
 import { createVisionEngine } from '../engine'
@@ -38,7 +40,10 @@ const settings = { center: keysLayout.lines[0].y, travel: Number(travel.value) /
 height.value = String(settings.center * 100)
 const buttons = new Map<number, HTMLButtonElement>()
 const voices = new Map<string, { tone: OscillatorNode; gain: GainNode; note: number }>()
-const strikeVoices = new Map<string, { tone: OscillatorNode; gain: GainNode; note: number }>()
+const strikeVoices = new Map<
+  string,
+  { tone: OscillatorNode; gain: GainNode; note: number; cleanup?: () => void }
+>()
 const sustainedVoices = new Map<
   string,
   { tone: OscillatorNode; gain: GainNode; note: number; instrument: 'sitar' | 'theremin' }
@@ -50,6 +55,11 @@ const nameOf = (n: number) =>
 let audio: AudioContext | undefined
 let stream: MediaStream | undefined
 let engine: ReturnType<typeof createVisionEngine> | undefined
+let playable: ReturnType<typeof createPlayable> | undefined
+const resetGestures = () => {
+  engine?.reset()
+  playable?.reset(audioNow())
+}
 let stopTracking: (() => void) | undefined
 let count = 0
 let next = 0
@@ -84,9 +94,8 @@ function targetName(note: number, selected: PlayableInstrumentId = instrument) {
     return 'Chord ' + (guitar.rects.find((rect) => rect.degree === note)?.label ?? String(note))
   }
   if (selected === 'sitar') {
-    for (let position = 0; position < 15; position++)
-      if (degreeToMidi(DEFAULT_KEY, DEFAULT_SCALE, position - 7) === note)
-        return `Fret ${position} · ${nameOf(note)}`
+    for (let position = 0; position < FRET_COUNT; position++)
+      if (fretNote(position) === note) return `Fret ${position + 1} · ${nameOf(note)}`
   }
   if (selected === 'theremin') return 'hold'
   const selectedLayout =
@@ -229,7 +238,7 @@ trial.onclick = () => {
     renderTrial('Test cancelled. Any saved report is unchanged.')
     return
   }
-  engine?.reset()
+  resetGestures()
   tapTrial.arm(Number(target.value))
   renderTrial()
 }
@@ -333,6 +342,7 @@ function finishStrike(id: string, time: number) {
   if (!voice) return
   strikeVoices.delete(id)
   voice.tone.onended = null
+  voice.cleanup?.()
   voice.tone.disconnect()
   voice.gain.disconnect()
   logEvent('off', id, time, voice.note)
@@ -349,15 +359,67 @@ function playStrike(
   const tone = ctx.createOscillator()
   const gain = ctx.createGain()
   const start = ctx.currentTime
-  const duration = selected === 'tabla' ? 0.16 : 0.11
+  const metal = selected === 'drumkit' && [42, 46, 49].includes(note)
+  const snare = selected === 'drumkit' && note === 38
+  const bass = selected === 'tabla' && [63, 64].includes(note)
+  const duration = metal
+    ? note === 42
+      ? 0.09
+      : note === 46
+        ? 0.28
+        : 0.48
+    : snare
+      ? 0.16
+      : selected === 'tabla'
+        ? bass
+          ? 0.28
+          : 0.16
+        : 0.23
   const end = start + duration
   tone.type = selected === 'tabla' ? 'triangle' : 'sine'
-  tone.frequency.value = 440 * 2 ** ((note + (selected === 'drumkit' ? 24 : 0) - 69) / 12)
+  const freq =
+    selected === 'tabla'
+      ? bass
+        ? 100 + (note - 63) * 43
+        : 390 + (note - 60) * 75
+      : note === 36
+        ? 55
+        : note === 38
+          ? 170
+          : 100 + (note - 43) * 15
+  tone.frequency.setValueAtTime(freq * (bass || note === 36 ? 2.4 : 1.25), start)
+  tone.frequency.exponentialRampToValueAtTime(freq, start + 0.055)
   gain.gain.setValueAtTime(0.0001, start)
-  gain.gain.linearRampToValueAtTime(0.09 * velocity, start + 0.004)
+  gain.gain.linearRampToValueAtTime(
+    (metal ? 0.002 : snare ? 0.045 : 0.12) * velocity,
+    start + 0.003,
+  )
   gain.gain.exponentialRampToValueAtTime(0.0001, end)
   tone.connect(gain).connect(ctx.destination)
-  strikeVoices.set(id, { tone, gain, note })
+  // A brief band-limited noise component makes cymbals and snare distinct.
+  let cleanup: (() => void) | undefined
+  if (metal || snare) {
+    const buffer = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * duration), ctx.sampleRate)
+    const data = buffer.getChannelData(0)
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
+    const noise = ctx.createBufferSource(),
+      filter = ctx.createBiquadFilter(),
+      envelope = ctx.createGain()
+    noise.buffer = buffer
+    filter.type = metal ? 'highpass' : 'bandpass'
+    filter.frequency.value = metal ? 5200 : 1700
+    envelope.gain.setValueAtTime(0.11 * velocity, start)
+    envelope.gain.exponentialRampToValueAtTime(0.0001, end)
+    noise.connect(filter).connect(envelope).connect(ctx.destination)
+    noise.start(start)
+    noise.stop(end)
+    cleanup = () => {
+      noise.disconnect()
+      filter.disconnect()
+      envelope.disconnect()
+    }
+  }
+  strikeVoices.set(id, { tone, gain, note, cleanup })
   tone.onended = () => finishStrike(id, end)
   tone.start(start)
   tone.stop(end)
@@ -379,7 +441,12 @@ function playGuitar(id: string, note: number, velocity: number) {
   const gain = ctx.createGain()
   const start = ctx.currentTime
   const end = start + 0.32
-  tone.type = 'triangle'
+  tone.setPeriodicWave(
+    ctx.createPeriodicWave(
+      new Float32Array(7),
+      new Float32Array([0, 1, 0.48, 0.25, 0.14, 0.09, 0.045]),
+    ),
+  )
   tone.frequency.value = 440 * 2 ** ((note - 69) / 12)
   gain.gain.setValueAtTime(0.0001, start)
   gain.gain.linearRampToValueAtTime(0.07 * velocity, start + 0.003)
@@ -396,11 +463,22 @@ function playSustained(id: string, selected: 'sitar' | 'theremin', note: number,
   const tone = ctx.createOscillator()
   const gain = ctx.createGain()
   const start = ctx.currentTime
-  tone.type = selected === 'sitar' ? 'triangle' : 'sine'
+  if (selected === 'sitar')
+    tone.setPeriodicWave(
+      ctx.createPeriodicWave(
+        new Float32Array(9),
+        new Float32Array([0, 1, 0.69, 0.55, 0.34, 0.21, 0.15, 0.09, 0.05]),
+      ),
+    )
+  else tone.type = 'sine'
   tone.frequency.value = 440 * 2 ** ((note - 69) / 12)
   const level = selected === 'theremin' ? 0.07 * thereminVolume : 0.065 * velocity
   gain.gain.setValueAtTime(0.0001, start)
   gain.gain.linearRampToValueAtTime(Math.max(0.0001, level), start + 0.008)
+  if (selected === 'sitar') {
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, level * 0.18), start + 0.22)
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + 3)
+  }
   tone.connect(gain).connect(ctx.destination)
   tone.start(start)
   sustainedVoices.set(id, { tone, gain, note, instrument: selected })
@@ -476,11 +554,11 @@ function populateTargets() {
     }
     targetKind.textContent = 'Target chord'
   } else if (instrument === 'sitar') {
-    for (let position = 0; position < 15; position++) {
-      const note = degreeToMidi(DEFAULT_KEY, DEFAULT_SCALE, position - 7)
+    for (let position = 0; position < FRET_COUNT; position++) {
+      const note = fretNote(position)
       const option = document.createElement('option')
       option.value = String(note)
-      option.textContent = `Fret ${position} · ${nameOf(note)}`
+      option.textContent = `Fret ${position + 1} · ${nameOf(note)}`
       target.append(option)
     }
     targetKind.textContent = 'Target fret'
@@ -504,15 +582,26 @@ function populateTargets() {
     instrument === 'guitar' || instrument === 'theremin' ? 0 : Math.floor(target.options.length / 2)
 }
 function applyInstrument(selected: LabInstrumentId) {
-  engine?.reset()
+  resetGestures()
   for (const id of [...voices.keys()]) release(id)
   for (const id of [...strikeVoices.keys()]) stopStrike(id, audioNow())
   for (const id of [...sustainedVoices.keys()]) stopSustained(id, audioNow())
   instrument = selected
   thereminVolume = 0.8
   labChecks.select(selected)
-  layout = resolveInstrumentLayout(selected, DEFAULT_KEY, DEFAULT_SCALE, false)
+  layout = playableLayout(selected)
   instrumentPicker.value = selected
+  const guide = get('guide')
+  guide.textContent =
+    selected === 'keys'
+      ? 'Bend individual fingers down inside the keys. Lift them to release.'
+      : selected === 'tabla' || selected === 'drumkit'
+        ? 'Hover an index fingertip over any colored pad. Tap downward inside it, then lift slightly. Either hand works.'
+        : selected === 'guitar'
+          ? 'Optional: put a fingertip in a chord block on the left. Sweep your other index finger vertically across the six strings on the right. Start above or below the strings.'
+          : selected === 'sitar'
+            ? 'Choose a fret on the left (or leave it open). Swipe your index finger up or down across the right-hand pluck line. Slide the fret finger to bend. Move out of the right area to stop.'
+            : 'Enter the right-hand pitch area with your index fingertip. Move up for higher pitch. The left area adjusts volume. Move out to stop.'
   keys.hidden = selected !== 'keys'
   calibration.hidden = selected !== 'keys'
   sound.disabled = selected !== 'keys'
@@ -570,7 +659,13 @@ function applyInstrument(selected: LabInstrumentId) {
             : selected === 'theremin'
               ? 'Right hand controls pitch; left hand controls volume.'
               : 'Move an index fingertip down through a visible pad.'
-  drawHands(g, [], undefined, selected === 'keys' ? undefined : layout)
+  drawHands(
+    g,
+    [],
+    undefined,
+    selected === 'keys' ? undefined : layout,
+    selected === 'keys' ? undefined : labChecks.state(),
+  )
   refresh()
   renderInstrumentState()
   renderTrial()
@@ -591,7 +686,7 @@ fit.onclick = () => {
     return
   }
   tapTrial.interrupt('fit started', audioNow())
-  engine?.reset()
+  resetGestures()
   measuring = measureRest()
   trial.disabled = true
   fit.textContent = 'Cancel fit'
@@ -609,7 +704,7 @@ function calibrate() {
   renderTrial()
   if (measuring) finishFit('Using manual settings.')
   get('level').textContent = height.value + '%'
-  engine?.reset()
+  resetGestures()
   settings.center = Number(height.value) / 100
   settings.travel = Number(travel.value) / 1000
   get('distance').textContent = (settings.travel * 100).toFixed(1) + '%'
@@ -629,28 +724,17 @@ function observeTrial(frame: VisionFrame, pressed: boolean) {
   renderTrial()
 }
 function instrumentEngaged(frame: VisionFrame) {
-  if (layout.id === 'theremin' && layout.lineHand !== 'any') {
-    const pitch = layout.rects.find((rect) => rect.id === 'pitch')
-    const hand = (frame.tracks ?? []).find(
-      (track) => track.hand.handedness === layout.lineHand,
-    )?.hand
-    const point = hand?.landmarks[layout.points[0]]
-    return Boolean(
-      pitch &&
-      point &&
-      point.x >= pitch.x0 &&
-      point.x < pitch.x1 &&
-      point.y >= pitch.y0 &&
-      point.y < pitch.y1,
-    )
-  }
-  return (frame.tracks ?? []).some(({ hand }) =>
-    layout.points.some((pointIndex) => {
-      const point = hand.landmarks[pointIndex]
-      return layout.lines.some(
-        (line) => point.x >= line.x0 && point.x < line.x1 && point.y >= line.y,
+  if (layout.id === 'theremin') return sustainedVoices.size > 0
+  if (layout.id === 'tabla' || layout.id === 'drumkit') return strikeVoices.size > 0
+  if (layout.id === 'sitar') return sustainedVoices.size > 0
+  return (
+    (frame.tracks ?? []).some((t) => {
+      const p = t.hand.landmarks[8]
+      return (
+        p.x >= 0.5 &&
+        layout.lines.some((l) => p.x >= l.x0 && p.x < l.x1 && Math.abs(p.y - l.y) < 0.018)
       )
-    }),
+    }) || strikeVoices.size > 0
   )
 }
 function drawKeys(frame: VisionFrame, view: FingerView[]) {
@@ -679,7 +763,14 @@ function drawInstrument(frame: VisionFrame) {
       : 'Show one or both index fingers.'
   observeTrial(frame, instrumentEngaged(frame))
   renderInstrumentState()
-  drawHands(g, frame.tracks ?? [], undefined, layout)
+  drawHands(
+    g,
+    frame.tracks ?? [],
+    undefined,
+    layout,
+    labChecks.state(),
+    new Set([...strikeVoices.values()].map((v) => v.note)),
+  )
 }
 function renderTracking(readout: TrackingReadout) {
   get('hands').textContent = readout.hands + ' / 2'
@@ -706,6 +797,8 @@ function stop(reason = 'camera stopped') {
   session++
   stopTracking?.()
   stopTracking = undefined
+  playable?.reset(audioNow())
+  playable = undefined
   engine?.stop()
   engine = undefined
   if (measuring) finishFit('Fit interrupted. Your settings are unchanged.')
@@ -755,7 +848,12 @@ button.onclick = async () => {
     stream = camera
     const track = camera.getVideoTracks()[0]
     track.onmute = () => {
-      if (token === session) engine?.reset()
+      if (token === session) {
+        labChecks.end()
+        tapTrial.interrupt('camera muted', audioNow())
+        resetGestures()
+        renderTrial()
+      }
     }
     track.onended = () => {
       if (token === session) stop('camera lost')
@@ -770,7 +868,7 @@ button.onclick = async () => {
       model.close()
       return
     }
-    const current = createVisionEngine({
+    const callbacks: VisionEngineOptions = {
       predict: false,
       experimentalKeys: settings,
       layoutResolver: {
@@ -805,9 +903,9 @@ button.onclick = async () => {
         release(e.id)
         stopSustained(e.id, e.time)
         labChecks.noteOff(e)
-        tapTrial.noteOff({ id: e.id, time: e.time })
+        const matched = tapTrial.noteOff({ id: e.id, time: e.time })
         renderInstrumentState()
-        if (tapTrial.phase() === 'running') renderTrial()
+        if (matched || tapTrial.phase() === 'running') renderTrial()
       },
       emitCancel: (e) => {
         release(e.id)
@@ -828,7 +926,9 @@ button.onclick = async () => {
       },
       emitLog: () => {},
       onKeysFrame: drawKeys,
-    })
+    }
+    const current = createVisionEngine(callbacks)
+    playable = createPlayable(callbacks)
     engine = current
     trial.disabled = false
     fit.disabled = instrument !== 'keys'
@@ -845,19 +945,14 @@ button.onclick = async () => {
         const trackedFrame = { ...frame, tracks }
         renderTracking(trackingReadout.push(frame, tracks))
         if (!measuring) {
-          if (instrument !== 'keys') {
-            labChecks.frame(trackedFrame, layout)
+          if (instrument === 'keys') current.push(trackedFrame)
+          else {
+            labChecks.frame(spatialFrame(trackedFrame), layout)
             if (instrument === 'guitar')
-              layout = resolveInstrumentLayout(
-                instrument,
-                DEFAULT_KEY,
-                DEFAULT_SCALE,
-                false,
-                labChecks.state().guitarChordDegree,
-              )
+              layout = playableLayout(instrument, labChecks.state().guitarChordDegree)
+            playable?.push(trackedFrame, layout)
+            drawInstrument(trackedFrame)
           }
-          current.push(trackedFrame)
-          if (instrument !== 'keys') drawInstrument(trackedFrame)
           return
         }
         drawHands(g, tracks)

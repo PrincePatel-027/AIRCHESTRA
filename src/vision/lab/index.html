@@ -9,27 +9,11 @@
   <body>
     <main>
       <header>
-        <div><span class="logo">Airchestra</span> <span class="tag">Keys lab</span></div>
+        <div><span class="logo">Airchestra</span> <span class="tag">Instrument lab</span></div>
         <button id="camera">Start camera</button>
       </header>
       <section class="desk">
         <div>
-          <div id="stage">
-            <video playsinline muted></video>
-            <canvas
-              width="960"
-              height="720"
-              aria-label="Mirrored hand tracking with fingertip markers"
-            ></canvas>
-            <div id="intro">
-              <h1>Play with both hands</h1>
-              <p>
-                Start the camera, then bend a finger down over a key.<br />Lift it to release. Try
-                two fingers together.
-              </p>
-            </div>
-            <div id="keys" aria-label="C major keyboard"></div>
-          </div>
           <div class="bar">
             <label for="instrument">Instrument</label>
             <select id="instrument">
@@ -52,6 +36,23 @@
             ></select>
             <button id="trial" disabled>Start tap test</button>
           </div>
+          <p id="guide" class="guide"></p>
+          <div id="stage">
+            <video playsinline muted></video>
+            <canvas
+              width="960"
+              height="720"
+              aria-label="Mirrored hand tracking with fingertip markers"
+            ></canvas>
+            <div id="intro">
+              <h1>Play with both hands</h1>
+              <p>
+                Start the camera, then bend a finger down over a key.<br />Lift it to release. Try
+                two fingers together.
+              </p>
+            </div>
+            <div id="keys" aria-label="C major keyboard"></div>
+          </div>
           <p id="instrument-state" hidden></p>
           <p id="result" role="status">
             For a quick check, tap one key ten times, then finish the test.
@@ -62,9 +63,11 @@
           <p id="status" role="status">Camera off. Click a key to check your sound.</p>
           <div class="row"><span>Hands this frame</span><b id="hands">0 / 2</b></div>
           <div class="row"><span>Stable track ids</span><b id="track-ids">—</b></div>
-          <div class="row"><span>Left drops / resets · 5 s</span><b id="track-left">0 / 0</b></div>
           <div class="row">
-            <span>Right drops / resets · 5 s</span><b id="track-right">0 / 0</b>
+            <span>Left missing / resets · 5 s</span><b id="track-left">0 / 0</b>
+          </div>
+          <div class="row">
+            <span>Right missing / resets · 5 s</span><b id="track-right">0 / 0</b>
           </div>
           <div class="row"><span>Frame rate</span><b id="fps">—</b></div>
           <div class="row"><span>Notes triggered</span><b id="count">0</b></div>
