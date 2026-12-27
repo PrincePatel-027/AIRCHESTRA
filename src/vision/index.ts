@@ -12,6 +12,13 @@ import { createLandmarkRecorder } from './recorder'
 import { createVisionEngine } from './engine'
 import { startVisionTracker } from './tracker'
 
+import { attachPreview, offerKeysLab } from './lab/preview'
+
+if (import.meta.env.DEV && !import.meta.env.TEST && typeof document !== 'undefined') {
+  const root = document.getElementById('app')
+  if (root && !new URLSearchParams(location.search).has('bench')) offerKeysLab(root)
+}
+
 const modelAssetPath = '/models/hand_landmarker.task'
 const wasmPath = '/mediapipe/wasm'
 
@@ -53,9 +60,14 @@ function cameraDetails(video: HTMLVideoElement) {
 }
 
 export function startVision(video: HTMLVideoElement, ctx: AudioContext): () => void {
+  const preview =
+    import.meta.env.DEV && !new URLSearchParams(window.location.search).has('bench')
+      ? attachPreview(video)
+      : undefined
   if (!video.requestVideoFrameCallback || !video.cancelVideoFrameCallback) {
     console.error('Video frame callbacks are unavailable; hand tracking is disabled')
-    return () => undefined
+    preview?.fail('Tracking requires a desktop browser with video frame callbacks.')
+    return () => preview?.stop()
   }
 
   const params = new URLSearchParams(window.location.search)
@@ -107,6 +119,7 @@ export function startVision(video: HTMLVideoElement, ctx: AudioContext): () => v
         landmarker,
         predict,
         emitHandFrame: (frame, tracks) => {
+          preview?.draw(tracks)
           bus.emit('hand:frame', frame)
           engine.push({ ...frame, tracks })
         },
@@ -117,6 +130,7 @@ export function startVision(video: HTMLVideoElement, ctx: AudioContext): () => v
       })
     })
     .catch((error) => {
+      if (!stopped) preview?.fail('Hand model failed to load. Restart npm run dev and reload.')
       console.error('Hand tracking could not load', error)
     })
 
@@ -124,6 +138,7 @@ export function startVision(video: HTMLVideoElement, ctx: AudioContext): () => v
     if (stopped) return
     stopped = true
     stopTracker?.()
+    preview?.stop()
     engine.stop()
     downloadButton?.remove()
   }
