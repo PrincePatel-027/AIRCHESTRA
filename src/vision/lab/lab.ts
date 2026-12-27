@@ -1,3 +1,4 @@
+import { quickCheck } from './quick'
 import {
   CAMERA_HEIGHT,
   CAMERA_WIDTH,
@@ -72,6 +73,47 @@ const sound = get<HTMLSelectElement>('sound')
 const instrumentPicker = get<HTMLSelectElement>('instrument')
 const fit = get<HTMLButtonElement>('fit')
 const trial = get<HTMLButtonElement>('trial')
+const quick = get<HTMLButtonElement>('quick')
+const advanced = get<HTMLDetailsElement>('advanced')
+const guide = get('guide')
+const skip = get('skip')
+const confirmStep = get('confirm')
+let check: ReturnType<typeof quickCheck> | undefined
+let hint = ''
+function renderQuick() {
+  const view = check?.view()
+  if (view?.done) check = undefined
+  const active = !!check
+  advanced.hidden = active
+  skip.hidden = !active
+  confirmStep.hidden = !active || !view?.manual
+  quick.textContent = active ? 'Stop check' : 'Quick check'
+  const message = view?.message ?? hint
+  if (guide.textContent !== message) guide.textContent = message
+  for (const [note, key] of buttons)
+    key.classList.toggle('next', instrument === 'keys' && note === view?.target)
+}
+function cancelQuick() {
+  check = undefined
+  renderQuick()
+}
+quick.onclick = () => {
+  if (check) return cancelQuick()
+  advanced.open = false
+  check = quickCheck(
+    instrument,
+    Array.from(target.options, (o) => ({ value: Number(o.value), label: o.text })),
+  )
+  renderQuick()
+}
+skip.onclick = () => {
+  check?.skip()
+  renderQuick()
+}
+confirmStep.onclick = () => {
+  check?.confirm()
+  renderQuick()
+}
 const target = get<HTMLSelectElement>('target')
 const targetKind = get('target-kind')
 const targetLabel = get('target-label')
@@ -145,6 +187,13 @@ function renderTrial(note?: string) {
           ? 'Start hold check'
           : 'Start tap test'
   trial.textContent = running ? 'Finish test' : pending ? 'Cancel test' : startLabel
+  quick.disabled = trial.disabled || pending || running
+  advanced.querySelector('summary')!.textContent =
+    pending || running
+      ? 'Advanced tools · Test active'
+      : measuring
+        ? 'Advanced tools · Fitting'
+        : 'Advanced tools'
   target.disabled = pending || running
   instrumentPicker.disabled = pending || running || measuring !== undefined
   reportButton.disabled = !tapTrial.report()
@@ -619,17 +668,28 @@ function applyInstrument(selected: LabInstrumentId) {
   labChecks.select(selected)
   layout = playableLayout(selected)
   instrumentPicker.value = selected
-  const guide = get('guide')
-  guide.textContent =
+  hint =
     selected === 'keys'
       ? 'Bend individual fingers down inside the keys. Lift them to release.'
       : selected === 'tabla' || selected === 'drumkit'
         ? 'Hover an index fingertip over any colored pad. Tap downward inside it, then lift slightly. Either hand works.'
         : selected === 'guitar'
-          ? 'Optional: put a fingertip in a chord block on the left. Sweep your other index finger vertically across the six strings on the right. Start above or below the strings.'
+          ? 'Hold a chord on the left. Sweep your other index finger across all six strings on the right.'
           : selected === 'sitar'
-            ? 'Choose a fret on the left (or leave it open). Swipe your index finger up or down across the right-hand pluck line. Slide the fret finger to bend. Move out of the right area to stop.'
+            ? 'Choose a fret on the left or leave it open. Cross the line on the right to pluck. Move out to stop.'
             : 'Enter the right-hand pitch area with your index fingertip. Move up for higher pitch. The left area adjusts volume. Move out to stop.'
+  cancelQuick()
+  get('extra').textContent =
+    selected === 'keys'
+      ? 'Play a chord with both hands. Lift one finger at a time, then tap one key twice.'
+      : selected === 'guitar'
+        ? 'Change chords and strum upwards.'
+        : selected === 'sitar'
+          ? 'Slide a held fret to bend the note.'
+          : selected === 'theremin'
+            ? 'Hold a steady pitch while changing volume.'
+            : 'Hit two different pads together, then repeat one pad twice.'
+  get('sound-label').hidden = sound.hidden = selected !== 'keys'
   keys.hidden = selected !== 'keys'
   calibration.hidden = selected !== 'keys'
   sound.disabled = selected !== 'keys'
@@ -637,7 +697,6 @@ function applyInstrument(selected: LabInstrumentId) {
   populateTargets()
   const intro = get('intro')
   const title = intro.querySelector('h1')
-  const copy = intro.querySelector('p')
   if (title)
     title.textContent =
       selected === 'keys'
@@ -649,33 +708,17 @@ function applyInstrument(selected: LabInstrumentId) {
             : selected === 'theremin'
               ? 'Shape pitch and volume'
               : 'Strike the visible pads'
-  if (copy && selected === 'keys') {
-    copy.replaceChildren(
-      'Start the camera, then bend a finger down over a key.',
-      document.createElement('br'),
-      'Lift it to release. Try two fingers together.',
-    )
-  } else if (copy) {
-    copy.textContent =
-      selected === 'guitar'
-        ? 'Place the left index finger in a chord box, then move the right index finger across all six strings.'
-        : selected === 'sitar'
-          ? 'Place the left index finger on the fretboard, then cross the pluck line with the right index finger.'
-          : selected === 'theremin'
-            ? 'Move the right index finger vertically in pitch and the left index finger vertically in volume.'
-            : 'Move either index fingertip down through a labelled pad. Lift above it before striking again.'
-  }
   if (!tapTrial.report() && tapTrial.phase() === 'idle')
     get('result').textContent =
       selected === 'keys'
-        ? 'For a quick check, tap one key ten times, then finish the test.'
+        ? 'For a detailed check, tap one key ten times, then finish the test.'
         : selected === 'guitar'
-          ? 'For a quick check, play ten complete six-string strums.'
+          ? 'For a detailed check, play ten complete six-string strums.'
           : selected === 'sitar'
-            ? 'For a quick check, choose one fret, pluck ten times and move the fret hand.'
+            ? 'For a detailed check, choose one fret, pluck ten times and move the fret hand.'
             : selected === 'theremin'
-              ? 'For a quick check, enter, change pitch and volume, then leave.'
-              : 'For a quick check, strike one target pad ten times, then finish the test.'
+              ? 'For a detailed check, enter, change pitch and volume, then leave.'
+              : 'For a detailed check, strike one target pad ten times, then finish the test.'
   if (engine)
     status.textContent =
       selected === 'keys'
@@ -769,7 +812,7 @@ function drawKeys(frame: VisionFrame, view: FingerView[]) {
   get('hands').textContent = frame.hands.length + ' / 2'
   status.textContent = frame.hands.length
     ? 'Bend a finger inside the keyboard. Lift to release.'
-    : 'Show both palms with fingers spread.'
+    : 'Show one or both hands.'
   observeTrial(
     frame,
     view.some((finger) => finger.state === 'down'),
@@ -798,6 +841,7 @@ function drawInstrument(frame: VisionFrame) {
     layout,
     labChecks.state(),
     new Set([...strikeVoices.values()].map((v) => v.note)),
+    check?.view().target,
   )
 }
 function renderTracking(readout: TrackingReadout) {
@@ -819,6 +863,7 @@ function renderTracking(readout: TrackingReadout) {
     readout.right.resets
 }
 function stop(reason = 'camera stopped') {
+  cancelQuick()
   if (tapTrial.phase() === 'running') labChecks.end()
   tapTrial.interrupt(reason, audioNow())
   renderTrial()
@@ -831,7 +876,7 @@ function stop(reason = 'camera stopped') {
   engine?.stop()
   engine = undefined
   if (measuring) finishFit('Fit interrupted. Your settings are unchanged.')
-  trial.disabled = fit.disabled = true
+  quick.disabled = trial.disabled = fit.disabled = true
   get('timing').textContent = '—'
   stream?.getTracks().forEach((t) => {
     t.onended = null
@@ -906,6 +951,10 @@ button.onclick = async () => {
       now: () => ctx.currentTime,
       id: () => String(++next),
       emitNote: (e) => {
+        if (check) {
+          check.press(e.id, e.note)
+          renderQuick()
+        }
         logEvent('on', e.id, e.time, e.note)
         count++
         labChecks.noteOn(e, layout)
@@ -925,6 +974,10 @@ button.onclick = async () => {
         if (tapTrial.phase() === 'running') renderTrial()
       },
       emitOff: (e) => {
+        if (check) {
+          check.release(e.id)
+          renderQuick()
+        }
         const note = voices.get(e.id)?.note ?? sustainedVoices.get(e.id)?.note
         logEvent('off', e.id, e.time, note)
         release(e.id)
@@ -935,6 +988,10 @@ button.onclick = async () => {
         if (matched || tapTrial.phase() === 'running') renderTrial()
       },
       emitCancel: (e) => {
+        if (check) {
+          check.release(e.id, true)
+          renderQuick()
+        }
         release(e.id)
         stopStrike(e.id, e.time)
         stopSustained(e.id, e.time)
@@ -957,7 +1014,7 @@ button.onclick = async () => {
     const current = createVisionEngine(callbacks)
     playable = createPlayable(callbacks)
     engine = current
-    trial.disabled = false
+    quick.disabled = trial.disabled = false
     fit.disabled = instrument !== 'keys'
     count = 0
     log.length = 0
@@ -970,6 +1027,7 @@ button.onclick = async () => {
       model,
       fallback: () => createHandLandmarker(true),
       pause(reason) {
+        cancelQuick()
         restartTracking.disabled = true
         labChecks.end()
         tapTrial.interrupt(reason, audioNow())
@@ -977,7 +1035,7 @@ button.onclick = async () => {
         for (const id of [...voices.keys()]) release(id)
         for (const id of [...strikeVoices.keys()]) stopStrike(id, audioNow())
         if (measuring) finishFit('Fit interrupted. Your settings are unchanged.')
-        trial.disabled = fit.disabled = true
+        quick.disabled = trial.disabled = fit.disabled = true
         renderTrial()
         trackingReadout.reset()
         get('hands').textContent = '0 / 2'
@@ -992,7 +1050,7 @@ button.onclick = async () => {
         restartTracking.disabled = false
         restartTracking.textContent =
           cpu || cpuOnly ? 'Restart tracking · CPU active' : 'Restart tracking on CPU'
-        trial.disabled = false
+        quick.disabled = trial.disabled = false
         fit.disabled = instrument !== 'keys'
         status.textContent = 'Resuming hand tracking…'
       },

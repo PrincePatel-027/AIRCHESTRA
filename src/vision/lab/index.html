@@ -24,19 +24,17 @@
               <option value="sitar">Sitar</option>
               <option value="theremin">Theremin</option>
             </select>
-            <label for="sound">Sound</label>
+            <label id="sound-label" for="sound">Sound</label>
             <select id="sound">
               <option value="tone">Original tone</option>
               <option value="piano">Studio piano · synth</option>
             </select>
-            <label id="target-label" for="target"><span id="target-kind">Target key</span></label>
-            <select
-              id="target"
-              aria-label="Intended key, pad, chord or fret for the check"
-            ></select>
-            <button id="trial" disabled>Start tap test</button>
+            <button id="quick" disabled>Quick check</button>
           </div>
-          <p id="guide" class="guide"></p>
+          <div class="guide tools">
+            <span id="guide" role="status"></span><button id="confirm" hidden>Yes</button
+            ><button id="skip" hidden>Skip</button>
+          </div>
           <div id="stage">
             <video playsinline muted></video>
             <canvas
@@ -46,62 +44,71 @@
             ></canvas>
             <div id="intro">
               <h1>Play with both hands</h1>
-              <p>
-                Start the camera, then bend a finger down over a key.<br />Lift it to release. Try
-                two fingers together.
-              </p>
+              <p>Start the camera to play freely or choose Quick check.</p>
             </div>
             <div id="keys" aria-label="C major keyboard"></div>
           </div>
           <p id="instrument-state" hidden></p>
-          <p id="result" role="status">
-            For a quick check, tap one key ten times, then finish the test.
-          </p>
         </div>
         <aside>
           <h2>Live tracking</h2>
           <p id="status" role="status">Camera off. Click a key to check your sound.</p>
           <button id="restart-tracking" hidden>Restart tracking on CPU</button>
-          <div class="row"><span>Hands this frame</span><b id="hands">0 / 2</b></div>
-          <div class="row"><span>Stable track ids</span><b id="track-ids">—</b></div>
-          <div class="row">
-            <span>Left missing / resets · 5 s</span><b id="track-left">— · 0 / 0</b>
-          </div>
-          <div class="row">
-            <span>Right missing / resets · 5 s</span><b id="track-right">— · 0 / 0</b>
-          </div>
-          <div class="row"><span>Frame rate</span><b id="fps">—</b></div>
-          <div class="row"><span>Notes triggered</span><b id="count">0</b></div>
+          <div class="row"><span>Hands</span><b id="hands">0 / 2</b></div>
           <div class="row"><span>Playing</span><b id="notes">—</b></div>
-          <div class="row"><span>Model processing</span><b id="timing">—</b></div>
-          <button id="save" disabled>Save note log (.csv)</button>
-          <button id="report" disabled>Save trial report (.json)</button>
           <p id="slow" hidden>
             Tracking is slow. Close other camera apps or tabs. Long frame gaps can interrupt held
             notes.
           </p>
-          <section id="calibration">
-            <hr />
-            <h2>Calibration</h2>
+          <h2>Also try</h2>
+          <p id="extra"></p>
+          <details id="advanced">
+            <summary>Advanced tools</summary>
             <div class="tools">
-              <button id="fit" disabled>Fit to hands</button><button id="restore">Reset</button>
+              <label id="target-label" for="target"><span id="target-kind">Target key</span></label>
+              <select
+                id="target"
+                aria-label="Intended key, pad, chord or fret for the check"
+              ></select>
+              <button id="trial" disabled>Start tap test</button>
             </div>
-            <p id="feedback" role="status">
-              Hold your fingers still for two seconds during fitting. Notes pause while you fit.
+            <p id="result" role="status">
+              For a detailed check, tap one key ten times, then finish the test.
             </p>
-            <label for="height">Keyboard height <output id="level"></output></label
-            ><input id="height" type="range" min="18" max="83" step="1" />
-            <label for="travel">Press distance <output id="distance"></output></label
-            ><input id="travel" type="range" min="12" max="65" value="25" />
+            <div class="row"><span>Stable track ids</span><b id="track-ids">—</b></div>
+            <div class="row">
+              <span>Left missing / resets · 5 s</span><b id="track-left">— · 0 / 0</b>
+            </div>
+            <div class="row">
+              <span>Right missing / resets · 5 s</span><b id="track-right">— · 0 / 0</b>
+            </div>
+            <div class="row"><span>Frame rate</span><b id="fps">—</b></div>
+            <div class="row"><span>Notes triggered</span><b id="count">0</b></div>
+            <div class="row"><span>Model processing</span><b id="timing">—</b></div>
+            <button id="save" disabled>Save note log (.csv)</button>
+            <button id="report" disabled>Save trial report (.json)</button>
+            <section id="calibration">
+              <hr />
+              <h2>Calibration</h2>
+              <div class="tools">
+                <button id="fit" disabled>Fit to hands</button><button id="restore">Reset</button>
+              </div>
+              <p id="feedback" role="status">
+                Hold your fingers still for two seconds during fitting. Notes pause while you fit.
+              </p>
+              <label for="height">Keyboard height <output id="level"></output></label
+              ><input id="height" type="range" min="18" max="83" step="1" />
+              <label for="travel">Press distance <output id="distance"></output></label
+              ><input id="travel" type="range" min="12" max="65" value="25" />
 
-            <div class="legend"><span>● Ready</span> <span>● Pressed</span></div>
-          </section>
-          <hr />
-          <p>
-            The lab uses your camera without recording video. MediaPipe may send diagnostics. The
-            log contains gesture events and calibration settings. Model processing excludes audio
-            output delay.
-          </p>
+              <div class="legend"><span>● Ready</span> <span>● Pressed</span></div>
+            </section>
+            <p>
+              Logs contain gesture events and calibration settings. Processing time excludes audio
+              delay.
+            </p>
+          </details>
+          <p>Video stays on your device. MediaPipe may send diagnostics.</p>
         </aside>
       </section>
     </main>

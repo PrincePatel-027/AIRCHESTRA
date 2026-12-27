@@ -298,3 +298,28 @@ hr {
   border-radius: 6px;
   margin: 12px 0;
 }
+#quick {
+  margin-left: auto;
+}
+#guide {
+  flex: 1 1 180px;
+}
+#keys button.next {
+  box-shadow: inset 0 0 0 4px #00ef99;
+}
+#keys button.next:not(.pressed) {
+  background: var(--mint);
+  color: #08261a;
+}
+summary {
+  cursor: pointer;
+  color: var(--mint);
+  padding: 12px 0;
+  font-weight: 600;
+}
+details {
+  border-block: 1px solid #2d4038;
+}
+#advanced select {
+  max-width: 100%;
+}

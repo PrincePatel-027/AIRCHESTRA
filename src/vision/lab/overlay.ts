@@ -9,6 +9,7 @@ function drawInstrumentZones(
   layout: ResolvedInstrument,
   state?: LabCheckState,
   playing?: Set<number>,
+  target?: number,
 ) {
   if (layout.id === 'keys') return
   const { width: w, height: h } = g.canvas
@@ -21,7 +22,12 @@ function drawInstrumentZones(
       const x = line.x0 * w
       const y = state ? PAD_BOTTOM * h : line.y * h
       const width = (line.x1 - line.x0) * w
-      g.fillStyle = state && playing?.has(line.resolvedNote!) ? '#b36c168f' : '#102d27b8'
+      g.fillStyle =
+        state && playing?.has(line.resolvedNote!)
+          ? '#b36c168f'
+          : target !== undefined && target === line.resolvedNote
+            ? '#178961ed'
+            : '#102d27b8'
       g.fillRect(x, y - zoneHeight, width, zoneHeight)
       g.strokeStyle = '#80efc0'
       g.lineWidth = 2
@@ -100,10 +106,11 @@ export function drawHands(
   layout?: ResolvedInstrument,
   state?: LabCheckState,
   playing?: Set<number>,
+  target?: number,
 ) {
   const { width: w, height: h } = g.canvas
   g.clearRect(0, 0, w, h)
-  if (layout) drawInstrumentZones(g, layout, state, playing)
+  if (layout) drawInstrumentZones(g, layout, state, playing, target)
   for (const { id, hand } of tracks) {
     const p = hand.landmarks
     g.strokeStyle = '#0b2e29'
