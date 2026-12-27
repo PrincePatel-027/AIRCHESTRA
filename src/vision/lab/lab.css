@@ -222,3 +222,52 @@ video {
 #slow {
   color: #ffbe65;
 }
+.tools,
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.bar {
+  margin-top: 14px;
+}
+.tools button,
+.bar button,
+select {
+  background: #18342c;
+  color: #a5f6cf;
+  border: 1px solid #35634e;
+  font: 600 14px system-ui;
+  padding: 9px 12px;
+  border-radius: 9px;
+}
+button:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+#trial {
+  margin-left: auto;
+}
+#feedback,
+#result {
+  color: #c0d8cc;
+  margin: 8px 0;
+}
+#result {
+  overflow-wrap: anywhere;
+}
+.desk > div {
+  min-width: 0;
+}
+aside {
+  padding-top: 0;
+}
+hr {
+  margin: 14px 0;
+}
+@media (max-width: 520px) {
+  #trial {
+    margin-left: 0;
+  }
+}

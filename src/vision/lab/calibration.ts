@@ -1,0 +1,76 @@
+import type { TrackedHand } from '../hands'
+import { TIPS } from '../gestures/keys'
+
+type Reading = { message: string; done: boolean; center?: number; travel?: number }
+function percentile(values: number[], q: number) {
+  const sorted = [...values].sort((a, b) => a - b)
+  return sorted[Math.floor((values.length - 1) * q)]
+}
+
+// Use audio timestamps and stable IDs. No frames are saved to disk.
+export function measureRest() {
+  let started: number | undefined,
+    first: number | undefined,
+    identity = ''
+  const heights: number[] = []
+  const medians: number[] = []
+  const movements = new Map<string, number[]>()
+  return (time: number, tracks: TrackedHand[]): Reading => {
+    started ??= time
+    if (time - started > 8)
+      return {
+        done: true,
+        message: 'Could not get a steady reading. Keep your hands visible and try again.',
+      }
+    const current = tracks
+      .map((t) => t.id)
+      .sort()
+      .join('/')
+    if (!current || current !== identity) {
+      heights.length = 0
+      medians.length = 0
+      movements.clear()
+      first = time
+      identity = current
+    }
+    if (!current) return { done: false, message: 'Show one or both hands in playing position.' }
+    for (const { id, hand } of tracks) {
+      const p = hand.landmarks
+      const palm = [0, 5, 9, 13, 17].reduce((v, i) => v + p[i].y, 0) / 5
+      for (const tip of TIPS) {
+        const key = id + '/' + tip
+        const samples = movements.get(key) ?? []
+        samples.push(p[tip].y - palm)
+        movements.set(key, samples)
+        heights.push(p[tip].y)
+      }
+    }
+    medians.push(percentile(heights.slice(-movements.size), 0.5))
+    const elapsed = time - (first ?? time)
+    if (elapsed < 2 || heights.length < 20 * movements.size)
+      return {
+        done: false,
+        message: 'Hold still · ' + Math.min(99, Math.floor(elapsed * 50)) + '%',
+      }
+    const spans = [...movements.values()].map((v) => percentile(v, 0.95) - percentile(v, 0.05))
+    const noise = percentile(spans, 0.9)
+    const center = Math.round((percentile(heights, 0.5) + 0.04) * 100)
+    if (center < 18 || center > 83)
+      return {
+        done: true,
+        message: 'Move your fingertips closer to the middle of the screen and retry.',
+      }
+    if (
+      percentile(medians, 0.95) - percentile(medians, 0.05) > 0.045 ||
+      noise > 0.035 ||
+      Math.max(...spans) > 0.065
+    )
+      return { done: true, message: 'Too much finger movement. Hold still and retry.' }
+    return {
+      done: true,
+      center,
+      travel: Math.max(25, Math.ceil(noise * 1500)),
+      message: 'Fit applied. Try light taps or adjust the sliders.',
+    }
+  }
+}
