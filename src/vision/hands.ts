@@ -62,14 +62,18 @@ function cost(track: Track, point: Detection, time: number) {
   return 0.35 * distance + 0.65 * forecast + (same ? 0 : 0.035 * point.hand.score)
 }
 
-export function createHandIdentityTracker(): HandIdentityTracker {
+export function createHandIdentityTracker(continuousGapMs = TRACK_RESET_MS): HandIdentityTracker {
   let nextId = 1
   let tracks: Track[] = []
   let clock = 0
   return {
     update(hands, time = clock + 1 / 30) {
+      // Only extend identity across adjacent slow frames. A missing hand still expires normally.
+      tracks = tracks.filter(
+        (t) =>
+          !expired(time, t.time) || (t.time === clock && time - clock <= continuousGapMs / 1000),
+      )
       clock = time
-      tracks = tracks.filter((t) => !expired(time, t.time))
       const valid = hands
         .filter(
           (h) =>
