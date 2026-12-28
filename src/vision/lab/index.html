@@ -31,9 +31,12 @@
             </select>
             <select id="posture" aria-label="Piano playing position">
               <option value="upright">Upright</option>
-              <option value="flat">Flat taps · beta</option>
-              <option value="desk">Tabletop · rest</option>
-              <option value="hover">Tabletop · hover</option>
+              <option value="palm">Tabletop · curl</option>
+              <optgroup label="Earlier experiments">
+                <option value="flat">Flat taps · beta</option>
+                <option value="desk">Tabletop · rest</option>
+                <option value="hover">Tabletop · hover</option>
+              </optgroup>
             </select>
             <label id="tips-label" hidden
               ><input type="checkbox" id="tips-only" /> Fingertips only</label
@@ -73,6 +76,11 @@
           <button id="restart-tracking" hidden>Restart tracking on CPU</button>
           <div class="row"><span>Hands</span><b id="hands">0 / 2</b></div>
           <div class="row"><span>Playing</span><b id="notes">—</b></div>
+          <div id="curl-tools" hidden>
+            <div class="row"><span>Fingers ready</span><b id="ready">—</b></div>
+            <label for="curl">Bend needed <output id="curl-level">Medium</output></label>
+            <input type="range" min="1" max="5" value="3" id="curl" />
+          </div>
           <p id="rates" hidden></p>
           <p id="slow" hidden></p>
           <h2>Also try</h2>
@@ -119,7 +127,8 @@
               <input id="key-height" type="range" min="18" max="60" step="1" value="28" />
               <label for="height">Vertical position <output id="level"></output></label
               ><input id="height" type="range" min="9" max="91" step="1" />
-              <label for="travel">Press distance <output id="distance"></output></label
+              <label id="travel-label" for="travel"
+                >Press distance <output id="distance"></output></label
               ><input id="travel" type="range" min="12" max="65" value="25" />
 
               <div class="legend"><span>● Ready</span> <span>● Pressed</span></div>
