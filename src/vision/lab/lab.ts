@@ -7,12 +7,12 @@ import type { VisionEngineOptions } from '../engine'
 import { degreeToMidi } from '../../contracts/instruments'
 import type { ControlChange, PitchBend, PlayableInstrumentId } from '../../contracts/types'
 import { createVisionEngine } from '../engine'
-import { clampCenter, measureRest, fittedWidth, resizeKeys } from './calibration'
+import { clampHorizontal, clampCenter, measureRest, fittedWidth, resizeKeys } from './calibration'
 import { createTrialMachine, INTENDED_TAPS, type TrialCounts } from './trial'
 import { createLabChecks } from './checks'
 import { createTrackingReadout, type TrackingReadout } from './tracking'
 import { drawHands } from './overlay'
-import { KEY_FRAME_GAP_MS, BAND_HALF_HEIGHT, type FingerView } from '../gestures/keys'
+import { KEY_FRAME_GAP_MS, BAND_HALF_HEIGHT, croppedHand, type FingerView } from '../gestures/keys'
 import { createHandLandmarker } from '../landmarker'
 import { resolveInstrumentLayout } from '../layouts'
 import { TRACK_RESET_MS } from '../hands'
@@ -57,6 +57,8 @@ const height = get<HTMLInputElement>('height')
 const travel = get<HTMLInputElement>('travel')
 const status = get('status')
 type LabInstrumentId = PlayableInstrumentId
+const horizontal = get<HTMLInputElement>('horizontal')
+const tipsOnly = get<HTMLInputElement>('tips-only')
 const widthControl = get<HTMLInputElement>('width')
 const originalKeys = resolveInstrumentLayout('keys', DEFAULT_KEY, DEFAULT_SCALE, false)
 let keysLayout = originalKeys
@@ -65,6 +67,7 @@ let layout = keysLayout
 const settings = {
   pianoMotion: true,
   tabletop: false,
+  tipsOnly: false,
   halfHeight: BAND_HALF_HEIGHT,
   center: keysLayout.lines[0].y,
   travel: Number(travel.value) / 1000,
@@ -116,6 +119,7 @@ function renderQuick() {
   if (view?.done) check = undefined
   const active = !!check
   advanced.hidden = active
+  get('tips-label').hidden = active || instrument !== 'keys' || !settings.tabletop
   posture.hidden = active || instrument !== 'keys'
   fit.hidden = active || instrument !== 'keys'
   if (active || instrument !== 'keys') feedback.hidden = true
@@ -229,6 +233,7 @@ function renderTrial(note?: string) {
       : measuring
         ? 'Advanced tools · Fitting'
         : 'Advanced tools'
+  tipsOnly.disabled = pending || running
   posture.disabled = pending || running || !!measuring
   target.disabled = pending || running
   instrumentPicker.disabled = pending || running || measuring !== undefined
@@ -731,7 +736,7 @@ function applyInstrument(selected: LabInstrumentId) {
   hint =
     selected === 'keys'
       ? settings.tabletop
-        ? 'Auto-fit · Hover for two seconds with fingertips and knuckles visible. Tap down to play and lift to release.'
+        ? 'Auto-fit · Hover for two seconds with all fingertips visible. Tap down to play and lift to release.'
         : 'Rest over the keys, then bend to play. Slide a bent finger to change notes. Lift to release.'
       : selected === 'tabla' || selected === 'drumkit'
         ? 'Hover an index fingertip over any colored pad. Tap downward inside it, then lift slightly. Either hand works.'
@@ -744,7 +749,7 @@ function applyInstrument(selected: LabInstrumentId) {
   get('extra').textContent =
     selected === 'keys'
       ? settings.tabletop
-        ? 'Keep your screen comfortable. Move your hands farther from the webcam or raise the playing surface. Use Fit to hands to refit.'
+        ? 'Only fingertips visible? Enable Fingertips only, hover with all five tips in view, then tap one finger at a time. Use Fit to hands after moving.'
         : 'Play a chord with both hands. Lift one finger at a time, then tap one key twice.'
       : selected === 'guitar'
         ? 'Change chords and strum upwards.'
@@ -809,7 +814,12 @@ function applyInstrument(selected: LabInstrumentId) {
 }
 instrumentPicker.onchange = () => applyInstrument(instrumentPicker.value as LabInstrumentId)
 applyInstrument('keys')
+tipsOnly.onchange = () => {
+  settings.tipsOnly = tipsOnly.checked
+  if (engine && (!trial.disabled || measuring)) beginFit()
+}
 posture.onchange = () => {
+  horizontal.value = '50'
   settings.tabletop = posture.value === 'desk'
   travel.value = settings.tabletop ? '18' : travel.defaultValue
   calibrate()
@@ -842,7 +852,7 @@ function beginFit() {
   cancelQuick()
   tapTrial.interrupt('fit started', audioNow())
   resetGestures()
-  measuring = measureRest(settings.tabletop)
+  measuring = measureRest(settings.tabletop, settings.tipsOnly)
   trial.disabled = true
   fit.textContent = 'Cancel fit'
   feedback.hidden = false
@@ -854,6 +864,7 @@ function beginFit() {
 get('restore').onclick = () => {
   height.value = String(keysLayout.lines[0].y * 100)
   keyHeight.value = keyHeight.defaultValue
+  horizontal.value = '50'
   widthControl.value = '100'
   travel.value = settings.tabletop ? '18' : travel.defaultValue
   calibrate()
@@ -869,7 +880,10 @@ function calibrate() {
   get('key-height-value').textContent = keyHeight.value + '%'
   get('level').textContent = height.value + '%'
   resetGestures()
-  keysLayout = resizeKeys(originalKeys, Number(widthControl.value))
+  const width = Number(widthControl.value)
+  horizontal.value = String(clampHorizontal(originalKeys, width, Number(horizontal.value)))
+  get('horizontal-value').textContent = horizontal.value + '%'
+  keysLayout = resizeKeys(originalKeys, width, Number(horizontal.value))
   if (instrument === 'keys') layout = keysLayout
   get('width-value').textContent = widthControl.value + '%'
   for (const line of keysLayout.lines) {
@@ -883,7 +897,12 @@ function calibrate() {
   keys.style.top = (settings.center - settings.halfHeight) * 100 + '%'
   keys.style.height = 2 * settings.halfHeight * 100 + '%'
 }
-keyHeight.oninput = widthControl.oninput = height.oninput = travel.oninput = calibrate
+horizontal.oninput =
+  keyHeight.oninput =
+  widthControl.oninput =
+  height.oninput =
+  travel.oninput =
+    calibrate
 calibrate()
 
 function observeTrial(frame: VisionFrame, pressed: boolean) {
@@ -910,7 +929,13 @@ function instrumentEngaged(frame: VisionFrame) {
   )
 }
 function drawKeys(frame: VisionFrame, view: FingerView[]) {
-  const message = frame.hands.length ? 'Tracking your hands' : 'Show one or both hands.'
+  const partial =
+    settings.tabletop && (settings.tipsOnly || frame.hands.some((h) => croppedHand(h.landmarks)))
+  const message = !frame.hands.length
+    ? 'Show one or both hands.'
+    : partial
+      ? 'Fingertip tracking · Keep three or more tips visible. Tap one finger at a time.'
+      : 'Tracking your hands'
   if (status.textContent !== message) status.textContent = message
   observeTrial(
     frame,
@@ -1240,7 +1265,8 @@ button.onclick = async () => {
         finishFit(reading.message)
         if (reading.center !== undefined && reading.travel !== undefined) {
           if (reading.span !== undefined)
-            widthControl.value = String(fittedWidth(originalKeys, reading.span))
+            widthControl.value = String(fittedWidth(originalKeys, reading.span, reading.extent))
+          horizontal.value = String(reading.horizontal ?? 50)
           if (reading.keyHeight !== undefined) keyHeight.value = String(reading.keyHeight)
           height.value = String(reading.center)
           travel.value = String(reading.travel)
@@ -1310,6 +1336,8 @@ window.addEventListener('pagehide', () => {
           widthControl.value,
           keyHeight.value,
           posture.value,
+          horizontal.value,
+          tipsOnly.checked,
         ]),
       )
     else sessionStorage.removeItem(restoreKey)
@@ -1325,12 +1353,24 @@ function restoreAfterReload() {
     const navigation = performance.getEntriesByType('navigation')[0] as
       PerformanceNavigationTiming | undefined
     if (!raw || navigation?.type !== 'reload') return
-    const [selected, voice, center, distance, goal, savedWidth, savedHeight, savedPosture] =
-      JSON.parse(raw)
+    const [
+      selected,
+      voice,
+      center,
+      distance,
+      goal,
+      savedWidth,
+      savedHeight,
+      savedPosture,
+      savedHorizontal,
+      savedTips,
+    ] = JSON.parse(raw)
     if (!Array.from(instrumentPicker.options).some((o) => o.value === selected)) return
     keyHeight.value = savedHeight ?? keyHeight.defaultValue
     settings.tabletop = savedPosture === 'desk'
     posture.value = settings.tabletop ? 'desk' : 'upright'
+    horizontal.value = savedHorizontal ?? '50'
+    settings.tipsOnly = tipsOnly.checked = savedTips === true
     widthControl.value = savedWidth ?? '100'
     height.value = center
     travel.value = distance

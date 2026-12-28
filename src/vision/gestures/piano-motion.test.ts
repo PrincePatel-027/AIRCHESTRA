@@ -304,3 +304,54 @@ it('reconnects a reversed sweep using the last observed key, even before it cros
   s.push(0.31, 5, 0.67, 3)
   expect(s.path).toEqual([3, 4, 5, 6, 7, 8, 9, 8, 7, 6, 5].map(note))
 })
+
+it.each([true, false])(
+  'tracks a partial hand without knuckle motion or phantom notes (forced %s)',
+  (forced) => {
+    const notes: number[] = [],
+      offs: string[] = []
+    const keys = createKeysGesture(
+      {
+        id: () => String(notes.length),
+        emitNote: (e) => notes.push(e.note),
+        emitOff: (e) => offs.push(e.id),
+      },
+      { pianoMotion: true, tabletop: true, tipsOnly: forced, center: 0.7, travel: 0.014 },
+    )
+    let t = 0
+    function push(y: number, press = 0, missing = 0) {
+      const h = hand(1, center(4), y, 8, forced ? 0.55 : 1.08)
+      TIPS.forEach((tip, i) => {
+        h.hand.landmarks[tip] = {
+          x: center(i + 3),
+          y: i < missing ? 1.2 : y + (tip === 8 ? press : 0),
+          z: 0,
+        }
+      })
+      t += 0.05
+      keys.push(t, [h], layout)
+    }
+    push(0.65)
+    push(0.65)
+    push(0.68)
+    push(0.68)
+    push(0.68, 0.025)
+    push(0.68)
+    push(0.68)
+    expect(notes).toEqual([])
+    push(0.68, -0.026)
+    push(0.68)
+    push(0.68)
+    expect(notes).toEqual([])
+    push(0.68, 0.023)
+    push(0.68, 0.024)
+    expect(notes).toEqual([note(4)])
+    push(0.68)
+    expect(offs).toHaveLength(1)
+    push(0.7, 0.035, 1)
+    push(0.7, 0.035, 1)
+    push(0.7, 0, 3)
+    push(0.7, 0.04, 3)
+    expect(notes).toHaveLength(1)
+  },
+)
