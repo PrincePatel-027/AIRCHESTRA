@@ -773,6 +773,7 @@ function applyInstrument(selected: LabInstrumentId) {
   }
   cancelQuick()
   keys.classList.toggle('flat', isFlat())
+  get('rates').hidden = true
   get('sound-label').hidden = sound.hidden = selected !== 'keys'
   keys.hidden = selected !== 'keys'
   calibration.hidden = selected !== 'keys'
@@ -1044,6 +1045,7 @@ function stop(reason = 'camera stopped') {
   drawHands(g, [], undefined, instrument === 'keys' ? undefined : layout)
   get('intro').hidden = false
   get('slow').hidden = true
+  get('rates').hidden = true
   button.textContent = 'Start camera'
   status.textContent =
     instrument === 'keys'
@@ -1207,6 +1209,9 @@ button.onclick = async () => {
     if (instrument === 'keys' && settings.tabletop) beginFit()
     let lastSeen = performance.now()
     let slowReadings = 0
+    const videoCount = () => video.getVideoPlaybackQuality?.().totalVideoFrames ?? 0
+    let sampleTime = performance.now(),
+      sampleFrames = videoCount()
     let motionMs = 0,
       motionCount = 0
     tracking = monitorSession({
@@ -1240,6 +1245,10 @@ button.onclick = async () => {
       },
       resume(cpu) {
         lastSeen = performance.now()
+        sampleTime = performance.now()
+        sampleFrames = videoCount()
+        motionMs = motionCount = 0
+        get('rates').hidden = true
         slowReadings = 0
         get('slow').hidden = true
         restartTracking.hidden = false
@@ -1285,9 +1294,10 @@ button.onclick = async () => {
             buttons.get(line.resolvedNote!)!.classList.toggle('raised', !!raised?.[i]),
           )
           if (get('hands').textContent !== 'Motion') get('hands').textContent = 'Motion'
-          status.textContent = raised?.some(Boolean)
+          const prompt = raised?.some(Boolean)
             ? 'Finger lifted · Tap back down.'
             : 'Flat taps active · Lift one finger, then tap.'
+          if (status.textContent !== prompt) status.textContent = prompt
           observeTrial(trackedFrame, voices.size > 0)
           return
         }
@@ -1330,12 +1340,35 @@ button.onclick = async () => {
       },
       emitVisionStats: (stats) => {
         const ms = motionCount ? motionMs / motionCount : stats.trackMs
+        const now = performance.now(),
+          frames = videoCount()
+        const incoming = Math.round(
+          ((frames - sampleFrames) * 1000) / Math.max(1, now - sampleTime),
+        )
+        const rates = get('rates')
+        rates.hidden = !isFlat() || !!measuring || !motionCount
+        if (!rates.hidden)
+          rates.textContent =
+            'Video ' +
+            (incoming > 0 ? incoming : '—') +
+            ' FPS · Processed ' +
+            Math.round(stats.fps) +
+            ' FPS · ' +
+            ms.toFixed(1) +
+            ' ms/frame'
+        sampleFrames = frames
+        sampleTime = now
         motionMs = motionCount = 0
         get('timing').textContent = ms.toFixed(1) + ' ms'
         slowReadings = stats.fps <= 1000 / TRACK_RESET_MS ? slowReadings + 1 : 0
         const slow = get('slow')
         slow.hidden = slowReadings < 3
-        if (!slow.hidden)
+        if (!slow.hidden && !rates.hidden)
+          slow.textContent =
+            incoming > 0 && incoming <= Math.round(stats.fps) + 2
+              ? 'Video is arriving slowly. Try more light on your hands and check the video FPS again.'
+              : 'Fast taps may be missed. Lift until the key turns mint.'
+        else if (!slow.hidden)
           slow.textContent =
             'Tracking at ' +
             Math.round(stats.fps) +

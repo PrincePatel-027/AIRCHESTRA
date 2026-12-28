@@ -88,3 +88,70 @@ it('fits a flat hand close to the lower edge at 9 fps', () => {
   const result = fit(1, hands)
   expect(result.center! + result.keyHeight! / 2).toBe(100)
 })
+
+it('ignores small repeated rest shifts instead of accumulating them', () => {
+  const { push, notes } = setup()
+  for (let i = 0; i < 80; i++) push(i / 25, frame([4], [0, -2, -1, -3, -2, 0][i % 6]))
+  expect(notes).toEqual([])
+})
+it('waits for a return to the same resting position', () => {
+  const { push, notes } = setup()
+  ;[0, -12, -8, -7, -8, -9, -8].forEach((dy, i) => push(i / 9, frame([4], dy)))
+  expect(notes).toEqual([])
+  push(7 / 9, frame([4]))
+  expect(notes).toEqual([67])
+})
+it('plays gradual low-contrast lifts at 30 fps with noisy pixels', () => {
+  const { push, notes } = setup()
+  let seed = 5
+  ;[0, 0, 0, 0, -1, -2, -3, -4, -5, -6, -7, -8, -7, -6, -4, -3, -1, 0, 0].forEach((dy, i) => {
+    const pixels = frame([4], dy)
+    for (let j = 0; j < pixels.length; j++) {
+      seed = (seed * 1664525 + 1013904223) >>> 0
+      pixels[j] = 60 + pixels[j] * 0.42 + (seed >>> 28) - 8
+    }
+    push(i / 30, pixels)
+  })
+  expect(notes).toEqual([67])
+})
+it('ignores a three-key hand shift and return', () => {
+  const { push, notes } = setup()
+  ;[0, -8, 0].forEach((dy, i) => push(i / 9, frame([4, 5, 6], dy)))
+  expect(notes).toEqual([])
+})
+it('repeats on the same key with a one pixel change of resting height', () => {
+  const { push, notes, ends } = setup()
+  ;[0, -7, -1, -9, 0].forEach((dy, i) => push(i / 9, frame([4], dy)))
+  expect(notes).toEqual([67, 67])
+  expect(ends).toHaveLength(1)
+})
+it('distinguishes a tap from drifting fingers against a textured background', () => {
+  const { push, notes } = setup()
+  let seed = 45
+  function noise() {
+    seed = (1664525 * seed + 1013904223) >>> 0
+    return seed / 4294967296
+  }
+  const pattern = Float32Array.from(
+    { length: 320 * 240 },
+    (_, i) => 80 + 20 * Math.sin((i % 320) * 0.31) + 18 * Math.cos(Math.floor(i / 320) * 0.25),
+  )
+  for (let t = 0; t < 108; t++) {
+    const pixels = new Uint8Array(pattern.length)
+    const light = 7 * Math.sin(t * 0.4)
+    for (let i = 110 * 320; i < pixels.length; i++) pixels[i] = pattern[i] + light + 18 * noise()
+    for (let i = 4; i <= 8; i++) {
+      const mid = Math.round((layout.lines[i].x0 + layout.lines[i].x1) * 160)
+      const end =
+        201 + Math.round(1.5 * Math.sin(t * 0.73 + i)) - (t >= 54 && t % 9 === 4 && i === 6 ? 9 : 0)
+      for (let y = 110; y < end; y++)
+        for (let x = -7; x <= 7; x++)
+          if (y < end - x * x * 0.09)
+            pixels[y * 320 + mid + x] =
+              135 + light + 18 * noise() + (y > end - 13 && y < end - 4 ? 22 : 0)
+    }
+    push(t / 9, pixels)
+    if (t === 53) expect(notes).toEqual([])
+  }
+  expect(notes).toEqual(Array(6).fill(layout.lines[6].resolvedNote))
+})
