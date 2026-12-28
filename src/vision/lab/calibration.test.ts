@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
-import { measureRest } from './calibration'
+import { resolveInstrumentLayout } from '../layouts'
+import { fittedWidth, resizeKeys, measureRest } from './calibration'
 import { TIPS } from '../gestures/keys'
 
 function pose(id: number, y = 0.6) {
@@ -54,4 +55,25 @@ it('rejects two still hands that cannot share one playable keyboard band', () =>
   expect(result.done).toBe(true)
   expect(result.center).toBeUndefined()
   expect(result.message).toContain('same height')
+})
+
+it('fits the more compact hand and keeps all 15 key centers and hit zones aligned', () => {
+  const layout = resolveInstrumentLayout('keys', 'C', 'major', false)
+  const read = measureRest()
+  const make = (id: number, span: number) => {
+    const h = pose(id)
+    TIPS.forEach((tip, i) => (h.hand.landmarks[tip].x = 0.3 + (i * span) / 4))
+    return h
+  }
+  let reading
+  for (let i = 0; i <= 40; i++) reading = read(i / 20, [make(1, 0.15), make(2, 0.23)])
+  expect(reading?.span).toBeCloseTo(0.15)
+  const width = fittedWidth(layout, reading!.span!)
+  expect(width).toBe(61)
+  const keys = resizeKeys(layout, width)
+  expect(keys.lines.map((l) => l.resolvedNote)).toEqual(layout.lines.map((l) => l.resolvedNote))
+  expect(keys.lines[4].x0 - keys.lines[0].x0).toBeCloseTo(0.15)
+  expect(keys.lines[0].x0 + keys.lines[14].x1).toBeCloseTo(1)
+  expect(fittedWidth(layout, 0.5)).toBe(100)
+  expect(fittedWidth(layout, 0.07)).toBe(40)
 })

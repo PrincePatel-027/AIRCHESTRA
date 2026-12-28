@@ -20,7 +20,7 @@ export interface VisionEngineOptions {
   predict: boolean
   now(): number
   id(): string
-  emitNote(event: NoteEvent): void
+  emitNote(event: NoteEvent, crossed?: readonly number[]): void
   emitOff(event: NoteOff): void
   emitBend(event: PitchBend): void
   emitControl(event: ControlChange): void

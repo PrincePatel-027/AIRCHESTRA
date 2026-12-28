@@ -124,3 +124,88 @@ it('keeps two independent hands balanced through repeated slides and releases', 
   }
   expect(s.events).toHaveLength(250 * 8)
 })
+
+it.each([
+  [4, 6, 10],
+  [10, 7, 4],
+  [4, 10, 10],
+])('fills skipped keys from %i via %i to %i in pitch order', (from, via, to) => {
+  const path: number[] = []
+  const keys = createKeysGesture(
+    {
+      id: () => String(path.length),
+      emitNote: (e, passed) => path.push(...(passed ?? []), e.note),
+      emitOff: () => {},
+    },
+    { pianoMotion: true },
+  )
+  const push = (t: number, i: number, y = 0.71) => keys.push(t, [hand(1, center(i), y)], layout)
+  push(0, from, 0.61)
+  push(0.07, from)
+  push(0.16, via)
+  push(0.26, to)
+  const dir = Math.sign(to - from)
+  expect(path).toEqual(
+    Array.from({ length: 1 + Math.abs(to - from) }, (_, i) => note(from + dir * i)),
+  )
+})
+it('does not invent a sweep after hand loss or on a single noisy jump', () => {
+  const s = setup()
+  s.push(hand(1, center(2), 0.61))
+  s.push(hand(1, center(2), 0.71))
+  s.push(hand(1, center(10), 0.71))
+  s.push(hand(1, center(2), 0.71))
+  for (let i = 0; i < 4; i++) s.push()
+  for (let i = 0; i < 3; i++) s.push(hand(1, center(12), 0.71))
+  expect(s.events).toEqual(['on ' + note(2), 'off ' + note(2)])
+})
+it('ignores a straight finger moving with its knuckle and then accepts a real bend', () => {
+  const s = setup()
+  const push = (tip: number, base: number) => {
+    const h = hand(1, center(6), tip)
+    h.hand.landmarks[5] = { x: center(6), y: base, z: 0 }
+    h.hand.landmarks[6] = { x: center(6), y: base - 0.05, z: 0 }
+    s.push(h)
+  }
+  push(0.61, 0.75)
+  push(0.65, 0.79)
+  expect(s.events).toEqual([])
+  push(0.72, 0.79)
+  expect(s.events).toEqual(['on ' + note(6)])
+})
+it.each([0, 1])(
+  'suppresses a small neighbouring reflex delayed by %i frames but allows a chord',
+  (delay) => {
+    const s = setup()
+    const push = (index: number, middle: number) => {
+      const h = hand(1, center(5), index)
+      h.hand.landmarks[12] = { x: center(6), y: middle, z: 0 }
+      s.push(h)
+    }
+    push(0.61, 0.61)
+    if (delay) push(0.7, 0.61)
+    push(0.7, 0.64)
+    expect(s.events).toEqual(['on ' + note(5)])
+    push(0.61, 0.61)
+    push(0.7, 0.68)
+    expect(s.voices.size).toBe(2)
+  },
+)
+
+it('accepts a fast sweep in one frame when the palm moves with it', () => {
+  const path: number[] = []
+  const keys = createKeysGesture(
+    {
+      id: () => String(path.length),
+      emitNote: (e, passed) => path.push(...(passed ?? []), e.note),
+      emitOff: () => {},
+    },
+    { pianoMotion: true },
+  )
+  keys.push(0, [hand(1, center(4), 0.61)], layout)
+  keys.push(0.06, [hand(1, center(4), 0.71)], layout)
+  const moved = hand(1, center(9), 0.71)
+  for (const i of [0, 5, 9, 13, 17]) moved.hand.landmarks[i].x += 0.18
+  keys.push(0.17, [moved], layout)
+  expect(path).toEqual([4, 5, 6, 7, 8, 9].map(note))
+})

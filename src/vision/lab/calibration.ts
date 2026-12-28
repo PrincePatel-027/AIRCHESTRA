@@ -1,7 +1,8 @@
+import type { ResolvedInstrument } from '../layouts'
 import type { TrackedHand } from '../hands'
 import { BAND_HALF_HEIGHT, TIPS } from '../gestures/keys'
 
-type Reading = { message: string; done: boolean; center?: number; travel?: number }
+type Reading = { message: string; done: boolean; center?: number; travel?: number; span?: number }
 function percentile(values: number[], q: number) {
   const sorted = [...values].sort((a, b) => a - b)
   return sorted[Math.floor((values.length - 1) * q)]
@@ -13,6 +14,7 @@ export function measureRest() {
     first: number | undefined,
     identity = ''
   const heights: number[] = []
+  const handWidths: number[] = []
   const byHand = new Map<number, number[]>()
   const medians: number[] = []
   const movements = new Map<string, number[]>()
@@ -29,6 +31,7 @@ export function measureRest() {
       .join('/')
     if (!current || current !== identity) {
       heights.length = 0
+      handWidths.length = 0
       medians.length = 0
       movements.clear()
       byHand.clear()
@@ -38,6 +41,9 @@ export function measureRest() {
     if (!current) return { done: false, message: 'Show one or both hands in playing position.' }
     for (const { id, hand } of tracks) {
       const p = hand.landmarks
+      const tips = TIPS.map((t) => p[t].x)
+      const width = Math.max(...tips) - Math.min(...tips)
+      if (width > 0.06) handWidths.push(width)
       const values = byHand.get(id) ?? []
       values.push(...TIPS.map((t) => p[t].y))
       byHand.set(id, values)
@@ -82,7 +88,19 @@ export function measureRest() {
       done: true,
       center,
       travel: Math.max(25, Math.ceil(noise * 1500)),
-      message: 'Fit applied. Try light taps or adjust the sliders.',
+      span: handWidths.length ? percentile(handWidths, 0.35) : undefined,
+      message: 'Fit applied. Play normally or adjust keyboard width in Advanced tools.',
     }
   }
+}
+
+// Aim for five fingers across five keys. Anchor the keyboard so it never moves mid-phrase.
+export function fittedWidth(layout: ResolvedInstrument, span: number) {
+  const pitch = layout.lines[0].x1 - layout.lines[0].x0
+  return Math.max(40, Math.min(100, Math.round((100 * span) / (4 * pitch))))
+}
+export function resizeKeys(layout: ResolvedInstrument, width: number): ResolvedInstrument {
+  const scale = width / 100
+  const at = (x: number) => 0.5 + (x - 0.5) * scale
+  return { ...layout, lines: layout.lines.map((l) => ({ ...l, x0: at(l.x0), x1: at(l.x1) })) }
 }
