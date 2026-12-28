@@ -28,6 +28,7 @@ type Hand = {
   previous: Point[]
   direction: number
   center: number
+  settling: boolean
   fingers: Map<number, Finger>
 }
 export type AirFinger = FingerView & { amount: number; note: number }
@@ -66,7 +67,7 @@ function basis({ hand }: TrackedHand, time: number) {
 
 // Express each fingertip and the joint behind it in the hand's initial
 // orientation. Vertical travel is relative to the knuckle, in palm widths.
-// Depth is optional and only affects sound after a demonstrated tap.
+// Depth can corroborate small downward movements with a high camera angle.
 function sample(p: Point[], tip: number, first: Pose, now: Pose): Sample | undefined {
   // The thumb has its own moving base. Referencing the index knuckle
   // instead makes an ordinary roll of the wrist sound like a thumb tap.
@@ -97,7 +98,9 @@ function neutral(f: Finger, s: Sample, height: number, scale: number) {
   // stationary tip. Allow a quiet camera trace to confirm that resting pose.
   const noise = median(f.samples.map((v) => Math.abs(v.tip.y - tip.y)))
   const center = median(f.samples.map((v) => v.height))
-  const stableTip = f.samples.every((v) => Math.abs(v.height - center) < scale * 0.035)
+  const stableTip = f.samples.every(
+    (v) => Math.abs(v.height - center) < Math.max(scale * 0.035, 3 / CAMERA_HEIGHT),
+  )
   if (!stableTip && (noise > 0.04 || Math.abs(s.tip.y - tip.y) > 0.065)) {
     f.samples.shift()
     return
@@ -197,12 +200,30 @@ function readFinger(
     joint = diff(s.joint, f.rest.joint)
   const travel = (part: keyof Sample, axis: Motion) =>
     f.origin ? project(diff(raw[part], f.origin[part]), axis) / pose.scale : 0
-  const relative = project(delta, profile)
-  const cameraTip = travel('tip', profile),
-    cameraJoint = travel('joint', profile)
-  const threshold =
+  // A distant hand can be only 35–50 pixels across. A palm fraction
+  // alone can turn a couple of pixels of detector noise into a chord.
+  const threshold = Math.max(
+    (5.5 * Math.sqrt(effort)) / (CAMERA_HEIGHT * pose.scale),
     Math.max(0.027, profile.travel * effort, Math.min(0.058, f.noise * 1.45)) *
-    (point === 4 ? 1.32 : 0.86)
+      (point === 4 ? 1.32 : 0.86),
+  )
+  const tipY = travel('tip', normal)
+  // Seen from above, some of a downward tap goes away from the camera.
+  // Use estimated depth only to supplement visible tip AND joint travel.
+  // Neither a stationary tip nor a jump in depth can trigger a note.
+  const assisted =
+    profile === normal &&
+    pose.y - p[0].y > 0.38 * pose.scale &&
+    tipY >= threshold * 0.35 &&
+    delta.y >= threshold * 0.3 &&
+    travel('joint', normal) >= threshold * 0.16 &&
+    delta.z > Math.max(0.11, threshold * 1.6) &&
+    joint.z > delta.z * 0.22 &&
+    travel('tip', { y: 0, z: 1 }) > threshold * 1.3
+  const axis = assisted ? { y: 1, z: 0.35 } : profile
+  const relative = project(delta, axis)
+  const cameraTip = travel('tip', axis),
+    cameraJoint = travel('joint', axis)
   // A jumping knuckle can move a stationary tip in hand coordinates.
   // Limit its influence and require real camera travel before a strike.
   const amount =
@@ -220,6 +241,7 @@ function readFinger(
     amount,
     support,
     threshold,
+    assisted,
     relative,
     travel,
     cameraTip,
@@ -243,6 +265,14 @@ export function airKeys(events: Pick<VisionEngineOptions, 'id' | 'emitNote' | 'e
   function teach(time: number) {
     reset(time)
     lesson = { previous: new Map() }
+  }
+  function clearExample(id: number) {
+    if (!lesson) return
+    lesson.previous.delete(id)
+    if (lesson.id === id) {
+      lesson.id = undefined
+      lesson.peak = undefined
+    }
   }
 
   // A demonstrated stroke has to come from one index finger and return to
@@ -341,26 +371,25 @@ export function airKeys(events: Pick<VisionEngineOptions, 'id' | 'emitNote' | 'e
         time - h.last.time > gap ||
         Math.hypot(h.last.x - pose.x, h.last.y - pose.y) > 0.24 ||
         h.last.dx * pose.dx + h.last.dy * pose.dy < 0.73 ||
-        Math.abs(Math.log(pose.scale / h.last.scale)) > 0.35 ||
-        turning(h, p, pose)
+        Math.abs(Math.log(pose.scale / h.last.scale)) > 0.6
       ) {
-        if (lesson) {
-          lesson.previous.delete(id)
-          if (lesson.id === id) {
-            lesson.id = undefined
-            lesson.peak = undefined
-          }
-        }
+        clearExample(id)
         h = {
           first: pose,
           last: pose,
           previous: p,
           direction: pose.dx >= 0 ? 1 : -1,
           center: Math.round(target),
+          settling: false,
           fingers: new Map(),
         }
         hands.set(id, h)
       }
+      const tilt = turning(h, p, pose)
+      const moving =
+        Math.hypot(pose.x - h.last.x, pose.y - h.last.y) > pose.scale * 0.055 ||
+        Math.abs(pose.scale - h.last.scale) > pose.scale * 0.09 ||
+        pose.dx * h.last.dx + pose.dy * h.last.dy < 0.99
       shiftOrigin(h, p, pose)
       const dt = time - h.last.time
       if (Math.abs(target - h.center) > 0.73) h.center = Math.round(target)
@@ -369,25 +398,42 @@ export function airKeys(events: Pick<VisionEngineOptions, 'id' | 'emitNote' | 'e
         readFinger(h, p, pose, point, index, profile, effort),
       )
       const ready = inputs.filter((v) => v !== undefined)
-      // Common displacement of most fingers usually means palm tilt.
-      // Preserve individual strokes and chords of up to three per hand.
-      const descending = ready.filter((v) => v.amount > v.threshold * 0.62)
-      const common =
-        descending.length >= Math.min(4, Math.max(3, ready.length))
-          ? median(descending.map((v) => v.amount))
-          : 0
+      // A turn should move the resting pose, not erase every finger and
+      // force another four-frame acquisition. A steady palm can still play
+      // a chord. Count new movements separately from already held fingers.
+      const onset = inputs.map((v) => (v && v.f.note === undefined ? v.amount : 0))
+      // Vertical wrist compensation can hide a turn in camera coordinates.
+      // Check the unpressed fingers in both coordinate systems.
+      const together = (axis: 'relative' | 'amount') => {
+        let up = 0,
+          down = 0
+        for (const v of ready) {
+          if (v.f.note !== undefined) continue
+          if (v[axis] > v.threshold * 0.62) down++
+          if (v[axis] < -v.threshold * 0.62) up++
+        }
+        return Math.max(up, down)
+      }
+      const group = together('amount')
+      const reposition = tilt || group >= 4 || (moving && group >= 2) || together('relative') >= 4
+      const shared = reposition || h.settling
+      h.settling = reposition
+      if (shared) clearExample(id)
       for (const [index, v] of inputs.entries()) {
         if (!v) continue
         const { f, s, raw, point, key, threshold } = v
         const note = lines[key].resolvedNote!
-        if (lesson && point === 8) learn(v, id, time)
+        if (lesson && !shared && point === 8) learn(v, id, time)
         const down = f.note !== undefined
-        const amount = v.amount - common
-        const neighbour = Math.max(
-          0,
-          inputs[index - 1]?.amount ?? 0,
-          inputs[index + 1]?.amount ?? 0,
-        )
+        // An isolated dip may begin just as the palm settles. Keep its
+        // previous reference and confirm it on the next frame.
+        const isolated =
+          !tilt &&
+          v.relative > 1.6 * threshold &&
+          v.amount > Math.max(1.8 * threshold, ...onset.map((d, j) => (j === index ? 0 : 2 * d)))
+        const recenter = tilt || (shared && !down && !isolated)
+        const amount = recenter ? 0 : v.amount
+        const neighbour = Math.max(0, onset[index - 1] ?? 0, onset[index + 1] ?? 0)
         // A hand may settle lower during a note. Confirm a return in hand
         // coordinates or a substantial rebound from the stroke for two
         // frames. A normal lift still releases immediately, with no hold timer.
@@ -403,14 +449,14 @@ export function airKeys(events: Pick<VisionEngineOptions, 'id' | 'emitNote' | 'e
           f.note = undefined
           f.peak = 0
           f.pending = false
-          if (!learning) {
+          if (!learning || recenter) {
             f.neutral = time
             const rate = clamp(dt * 3, 0.04, 0.45)
-            const speed = down || common ? 1 : v.amount < -threshold ? 0.06 : rate
+            const speed = down || recenter ? 1 : v.amount < -threshold ? 0.06 : rate
             follow(f.origin!.tip, raw.tip, speed)
             follow(f.origin!.joint, raw.joint, speed)
-            follow(f.rest!.tip, s.tip, down ? 1 : rate)
-            follow(f.rest!.joint, s.joint, down ? 1 : rate)
+            follow(f.rest!.tip, s.tip, down || recenter ? 1 : rate)
+            follow(f.rest!.joint, s.joint, down || recenter ? 1 : rate)
           }
         } else if (!down) {
           // Thumb displacement is especially noisy during whole-hand changes.
@@ -420,13 +466,18 @@ export function airKeys(events: Pick<VisionEngineOptions, 'id' | 'emitNote' | 'e
             v.support < amount * 1.6 &&
             v.relative >= threshold * 0.9 &&
             v.cameraTip >= threshold * 0.8
-          const intentional = amount >= neighbour * 0.48 || amount >= threshold * 1.9
+          const intentional = amount >= neighbour * 0.48
           // Confirm deep strokes and strokes after a pause with a second
           // observation. After tracking loss require a real neutral frame.
-          const confirm = amount >= 0.65 || !fresh
+          const confirm =
+            amount >= 0.65 ||
+            !fresh ||
+            v.assisted ||
+            shared ||
+            (pose.scale < 0.12 && amount * pose.scale * CAMERA_HEIGHT < 8)
           const supported = !confirm || (v.support > amount * 0.22 && v.relative > amount * 0.4)
           const armed = fresh || (f.neutral !== undefined && amount >= 1.9 * threshold)
-          if (!common && armed && amount >= threshold && supported && consistent && intentional) {
+          if (armed && amount >= threshold && supported && consistent && intentional) {
             if (
               f.pending ||
               (!confirm &&
@@ -438,6 +489,7 @@ export function airKeys(events: Pick<VisionEngineOptions, 'id' | 'emitNote' | 'e
             f.pending = true
           } else {
             f.pending = false
+            if (!intentional && amount >= threshold) f.neutral = undefined
             if (!fresh) {
               follow(f.origin!.tip, raw.tip, 0.35)
               follow(f.origin!.joint, raw.joint, 0.35)
@@ -500,7 +552,11 @@ export function airKeys(events: Pick<VisionEngineOptions, 'id' | 'emitNote' | 'e
           via.filter((n) => !desired.has(n)),
         )
       }
-    return { view, learning: !!lesson, message, custom: profile !== normal }
+    const framing =
+      current.length < tracks.length
+        ? 'One hand looks very small or edge-on. Bring it closer or adjust the camera angle.'
+        : ''
+    return { view, learning: !!lesson, message: framing || message, custom: profile !== normal }
   }
   return {
     push,

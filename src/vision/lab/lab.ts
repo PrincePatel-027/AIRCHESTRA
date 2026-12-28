@@ -108,7 +108,7 @@ let contact: ReturnType<typeof contactKeys> | undefined
 const curl = get<HTMLInputElement>('curl')
 const isAir = () => instrument === 'keys' && posture.value === 'air'
 let air: ReturnType<typeof airKeys> | undefined
-const panel = airPanel(get, buttons, () => audioNow(), nameOf)
+const panel = airPanel(get, buttons, () => audioNow(), nameOf, video)
 const isPalm = () => instrument === 'keys' && posture.value === 'palm'
 let palm: ReturnType<typeof palmKeys> | undefined
 const isRest = () => instrument === 'keys' && posture.value === 'desk'
@@ -816,10 +816,11 @@ function applyInstrument(selected: LabInstrumentId) {
       'Mint rings mark your targets. Hold a curl to sustain, or move your whole hand sideways to slide.'
   }
   if (isAir()) {
-    hint = 'Hover comfortably. Dip a finger to play its label. Let it rise to stop.'
+    hint = 'Rest your forearms. Hover with palms down, tap one finger down and let it rise.'
     get('extra').textContent =
-      'Move your whole hand sideways to shift the notes. If a tap barely registers, choose Learn my tap and demonstrate one slow index tap.'
+      'Keep your wrists relaxed. Move sideways to change notes. If the camera looks down at your hands, try Learn my tap with one slow index tap.'
   }
+  panel.showMotion(isAir())
   get('air-tools').hidden = !isAir()
   keys.classList.toggle('air', isAir())
   fit.textContent = isAir() ? 'Recenter' : 'Fit to hands'
@@ -1348,6 +1349,7 @@ button.onclick = async () => {
       motionOnly: () => isFlat() && !measuring,
       fallback: loader.load,
       continuousGapMs: KEY_FRAME_GAP_MS,
+      onRecordedFrame: panel.record,
       yieldAfterDetection: loader.direct(),
       pause(reason) {
         if (reason !== 'manual tracking restart') get('interruption').textContent = reason

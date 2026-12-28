@@ -20,7 +20,7 @@ await build(config)
 const page =
   '/src/vision/lab/index.html' +
   (process.argv.includes('--hover')
-    ? '?hover=1&cpu=1'
+    ? '?hover=1&cpu=1' + (process.argv.includes('--record') ? '&record=keys' : '')
     : process.argv.includes('--piano')
       ? '?piano=1&cpu=1'
       : process.argv.includes('--compat')

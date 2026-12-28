@@ -360,3 +360,116 @@ it('accepts a clear stroke after pausing halfway to the activation threshold', (
   s.push(tilt(1))
   expect(s.offs).toEqual(['1'])
 })
+
+// A supported forearm can rock slightly while all five fingers remain
+// relaxed. Losing and acquiring all five labels on each rock prevents play.
+it.each([8, 12])('keeps both sets of labels through a rocking wrist at %i Hz', (hz) => {
+  const s = setup(0.82, hz)
+  const other = { id: 2, side: -1, x: 0.76, size: 0.72 }
+  s.hover(tilt(1), tilt(1, 0, other))
+  for (let i = 0; i < 24; i++) {
+    const move = i % 4 === 0 ? 0.91 : 1
+    const { view } = s.push(tilt(move), tilt(move, 0, other))
+    expect(view).toHaveLength(10)
+  }
+  expect(s.notes).toEqual([])
+  s.push(tilt(1, 0.025), tilt(1, 0, other))
+  expect(s.notes).toEqual([note(2)])
+})
+
+it('blocks a three-finger cluster during a wrist drop and still permits a deliberate chord', () => {
+  const s = setup(0.82, 8)
+  const small = { x: 0.35, size: 0.62, angle: 0 }
+  const chord = { 12: 0.019, 16: 0.022, 20: 0.017 }
+  s.hover(hand(small))
+  const moving = { ...small, y: 0.436 }
+  s.hover(hand({ ...moving, dip: chord }))
+  s.hover(hand(small))
+  expect(s.notes).toEqual([])
+  s.hover(hand({ ...small, dip: chord }))
+  expect(s.notes).toEqual([5, 6, 7].map(note))
+  s.push(hand(small))
+  expect(s.offs).toHaveLength(3)
+})
+
+it('resists small hand tremor and a neighbouring reflex at a distance', () => {
+  const s = setup(0.82, 8)
+  const far = { size: 0.5, angle: 0.05 }
+  s.hover(hand(far))
+  for (let i = 0; i < 12; i++) {
+    const shake = (i % 2 ? 1 : -1) * 0.007
+    s.push(hand({ ...far, dip: { 8: shake, 16: -shake } }))
+  }
+  expect(s.notes).toEqual([])
+  s.hover(hand(far))
+  for (let i = 0; i < 3; i++) s.push(hand({ ...far, dip: { 8: 0.035, 12: 0.013 } }))
+  expect(s.notes).toEqual([note(6)])
+  s.push(hand(far))
+  expect(s.offs).toEqual(['1'])
+})
+
+it('recognizes a foreshortened downstroke when depth and joint motion agree', () => {
+  const s = setup(0.82, 12)
+  s.hover(hand())
+  // Uncorroborated changes in estimated depth must stay silent.
+  s.hover(hand({ depth: 0.016 }))
+  s.hover(hand())
+  expect(s.notes).toEqual([])
+  for (let i = 0; i < 3; i++) s.push(hand({ depth: 0.02, dip: { 8: 0.005 } }))
+  expect(s.notes).toEqual([note(6)])
+  s.push(hand())
+  expect(s.offs).toEqual(['1'])
+})
+
+it('acquires a low hover when the knuckles and tips jitter by a few pixels', () => {
+  const s = setup(0.82, 8)
+  for (let i = 0; i < 18; i++) {
+    const h = tilt(1, 0, { size: 0.59 })
+    for (const k of [5, 9, 13, 17]) h.hand.landmarks[k].y += i % 2 ? -0.009 : 0.009
+    for (const k of TIPS) h.hand.landmarks[k].y += (i + k / 4) % 2 ? 0.0045 : -0.0045
+    const { view } = s.push(h)
+    if (i >= 6) expect(view).toHaveLength(5)
+  }
+  expect(s.notes).toEqual([])
+})
+
+it('allows one clear tap on the first steady frame after repositioning', () => {
+  const s = setup(0.82, 8)
+  s.hover(tilt(0.88))
+  s.push(tilt(1))
+  s.push(tilt(1, 0.035))
+  s.push(tilt(1, 0.035))
+  expect(s.notes).toEqual([note(2)])
+  s.push(tilt(1))
+  expect(s.offs).toEqual(['1'])
+})
+
+it('can add a light adjacent note after holding a deeper one', () => {
+  const s = setup(0.82, 8)
+  s.hover(hand())
+  s.hover(hand({ dip: { 12: 0.07 } }))
+  s.hover(hand({ dip: { 12: 0.07, 16: 0.019 } }))
+  expect(s.notes).toEqual([note(7), note(8)])
+  expect(s.offs).toEqual([])
+})
+
+it('suppresses a cluster from rolling a small palm even with little vertical wrist travel', () => {
+  const s = setup(0.82, 8)
+  const near = { size: 0.63, x: 0.32, angle: 0 }
+  s.hover(hand(near))
+  const moving = { ...near, angle: -0.18, dip: { 12: 0.016, 16: 0.02, 20: 0.021 } }
+  s.hover(hand(moving))
+  s.hover(hand(near))
+  expect(s.notes).toEqual([])
+})
+
+it('reports an undersized second hand without disabling the other one', () => {
+  const s = setup(0.82, 8)
+  const tiny = hand({ size: 0.24, id: 2, x: 0.73 })
+  const result = s.hover(hand({ x: 0.3 }), tiny)
+  expect(result.message).toContain('closer')
+  expect(result.view).toHaveLength(5)
+  s.push(hand({ x: 0.3, dip: { 8: 0.018 } }), tiny)
+  expect(s.notes).toEqual([note(3)])
+  expect(s.push(hand({ x: 0.3 })).message).toBe('')
+})
