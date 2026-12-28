@@ -1,6 +1,7 @@
 import { startVisionTracker, type VisionTrackerOptions, type VisionLandmarker } from '../tracker'
 
 type LabSession = Omit<VisionTrackerOptions, 'landmarker'> & {
+  motionOnly?: () => boolean
   model: VisionLandmarker
   track: MediaStreamTrack
   fallback: () => Promise<VisionLandmarker>
@@ -102,7 +103,13 @@ export function monitorSession(options: LabSession) {
       cancel = startVisionTracker({
         ...options,
         // This session owns the model. Pausing only cancels frame callbacks.
-        landmarker: { close() {}, detectForVideo: (v, t) => selected.detectForVideo(v, t) },
+        landmarker: {
+          close() {},
+          detectForVideo: (v, t) =>
+            options.motionOnly?.()
+              ? { landmarks: [], worldLandmarks: [], handedness: [], handednesses: [] }
+              : selected.detectForVideo(v, t),
+        },
         onDetectionError: (error) => {
           if (id === generation) void recover(error)
         },

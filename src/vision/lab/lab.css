@@ -329,3 +329,10 @@ details {
   width: 100%;
   max-width: 260px;
 }
+
+#keys button.raised:not(.pressed) {
+  background: var(--mint);
+}
+#keys.flat button:not(.pressed, .raised, .next) {
+  background: linear-gradient(#e7f7f031 60%, #e7f7f0e0);
+}

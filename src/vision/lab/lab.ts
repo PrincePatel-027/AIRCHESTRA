@@ -1,3 +1,4 @@
+import { flatCamera, flatTaps } from './flat'
 import { openCamera, cpuLoader } from './startup'
 import { cpuDetector } from './detector'
 import { quickCheck } from './quick'
@@ -91,7 +92,14 @@ let audio: AudioContext | undefined
 let stream: MediaStream | undefined
 let engine: ReturnType<typeof createVisionEngine> | undefined
 let playable: ReturnType<typeof createPlayable> | undefined
+let taps: ReturnType<typeof flatTaps> | undefined
+const isFlat = () => instrument === 'keys' && posture.value === 'flat'
+function clearTaps() {
+  taps?.reset(audioNow())
+  for (const key of buttons.values()) key.classList.remove('raised')
+}
 const resetGestures = () => {
+  clearTaps()
   engine?.reset()
   playable?.reset(audioNow())
 }
@@ -119,7 +127,7 @@ function renderQuick() {
   if (view?.done) check = undefined
   const active = !!check
   advanced.hidden = active
-  get('tips-label').hidden = active || instrument !== 'keys' || !settings.tabletop
+  get('tips-label').hidden = active || instrument !== 'keys' || !settings.tabletop || isFlat()
   posture.hidden = active || instrument !== 'keys'
   fit.hidden = active || instrument !== 'keys'
   if (active || instrument !== 'keys') feedback.hidden = true
@@ -745,7 +753,6 @@ function applyInstrument(selected: LabInstrumentId) {
           : selected === 'sitar'
             ? 'Choose a fret on the left or leave it open. Cross the line on the right to pluck. Move out to stop.'
             : 'Enter the right-hand pitch area with your index fingertip. Move up for higher pitch. The left area adjusts volume. Move out to stop.'
-  cancelQuick()
   get('extra').textContent =
     selected === 'keys'
       ? settings.tabletop
@@ -758,6 +765,14 @@ function applyInstrument(selected: LabInstrumentId) {
           : selected === 'theremin'
             ? 'Hold a steady pitch while changing volume.'
             : 'Hit two different pads together, then repeat one pad twice.'
+  if (isFlat()) {
+    hint =
+      'Rest flat over the keys. Lift one finger until the key turns mint, then tap back down to sound it.'
+    get('extra').textContent =
+      'Keep your fingertips visible over the keys. This mode detects movement without a skeleton and plays short notes.'
+  }
+  cancelQuick()
+  keys.classList.toggle('flat', isFlat())
   get('sound-label').hidden = sound.hidden = selected !== 'keys'
   keys.hidden = selected !== 'keys'
   calibration.hidden = selected !== 'keys'
@@ -820,7 +835,12 @@ tipsOnly.onchange = () => {
 }
 posture.onchange = () => {
   horizontal.value = '50'
-  settings.tabletop = posture.value === 'desk'
+  settings.tabletop = posture.value !== 'upright'
+  if (isFlat()) {
+    keyHeight.value = '42'
+    height.value = '79'
+    widthControl.value = '100'
+  }
   travel.value = settings.tabletop ? '18' : travel.defaultValue
   calibrate()
   applyInstrument('keys')
@@ -833,6 +853,7 @@ posture.onchange = () => {
   }
 }
 function finishFit(message: string) {
+  if (isFlat()) drawHands(g, [])
   measuring = undefined
   fit.textContent = 'Fit to hands'
   fit.disabled = !engine || instrument !== 'keys'
@@ -852,13 +873,15 @@ function beginFit() {
   cancelQuick()
   tapTrial.interrupt('fit started', audioNow())
   resetGestures()
-  measuring = measureRest(settings.tabletop, settings.tipsOnly)
+  measuring = measureRest(settings.tabletop, settings.tipsOnly || isFlat(), isFlat())
   trial.disabled = true
   fit.textContent = 'Cancel fit'
   feedback.hidden = false
-  feedback.textContent = settings.tabletop
-    ? 'Hover your fingertips above the desk for two seconds.'
-    : 'Hold one or both hands comfortably open for two seconds.'
+  feedback.textContent = isFlat()
+    ? 'Rest flat for a moment. You can cancel to use the current keys.'
+    : settings.tabletop
+      ? 'Hover your fingertips above the desk for two seconds.'
+      : 'Hold one or both hands comfortably open for two seconds.'
   renderTrial()
 }
 get('restore').onclick = () => {
@@ -1002,6 +1025,8 @@ function stop(reason = 'camera stopped') {
   playable?.reset(audioNow())
   playable = undefined
   engine?.stop()
+  clearTaps()
+  taps = undefined
   engine = undefined
   if (measuring) finishFit('Fit interrupted. Your settings are unchanged.')
   quick.disabled = trial.disabled = fit.disabled = true
@@ -1166,6 +1191,8 @@ button.onclick = async () => {
       emitLog: () => {},
       onKeysFrame: drawKeys,
     }
+    taps = flatTaps(callbacks)
+    const capture = flatCamera()
     const current = createVisionEngine(callbacks)
     playable = createPlayable(callbacks)
     engine = current
@@ -1180,9 +1207,12 @@ button.onclick = async () => {
     if (instrument === 'keys' && settings.tabletop) beginFit()
     let lastSeen = performance.now()
     let slowReadings = 0
+    let motionMs = 0,
+      motionCount = 0
     tracking = monitorSession({
       track,
       model,
+      motionOnly: () => isFlat() && !measuring,
       fallback: loader.load,
       continuousGapMs: KEY_FRAME_GAP_MS,
       yieldAfterDetection: loader.direct(),
@@ -1239,6 +1269,28 @@ button.onclick = async () => {
         frameGap = frame.time - previousFrame
         previousFrame = frame.time
         const trackedFrame = { ...frame, tracks }
+        if (isFlat() && !measuring) {
+          const processing = performance.now()
+          const raised = taps!.push(
+            frame.time,
+            capture(video),
+            keysLayout,
+            settings.center,
+            settings.halfHeight,
+            settings.travel,
+          )
+          motionMs += performance.now() - processing
+          motionCount++
+          keysLayout.lines.forEach((line, i) =>
+            buttons.get(line.resolvedNote!)!.classList.toggle('raised', !!raised?.[i]),
+          )
+          if (get('hands').textContent !== 'Motion') get('hands').textContent = 'Motion'
+          status.textContent = raised?.some(Boolean)
+            ? 'Finger lifted · Tap back down.'
+            : 'Flat taps active · Lift one finger, then tap.'
+          observeTrial(trackedFrame, voices.size > 0)
+          return
+        }
         renderTracking(trackingReadout.push(frame, tracks))
         if (!measuring) {
           if (instrument === 'keys') current.push(trackedFrame)
@@ -1259,6 +1311,9 @@ button.onclick = async () => {
           ? 'Keep your forearms supported and hover just above the desk.'
           : 'Hold your hands comfortably open.'
         const reading = measuring(frame.time, tracks)
+        if (isFlat() && !reading.done)
+          reading.message =
+            'Rest flat for fitting. If no hand is found, the current keyboard will activate automatically.'
         if (settings.tabletop) status.textContent = reading.message
         if (feedback.textContent !== reading.message) feedback.textContent = reading.message
         if (!reading.done) return
@@ -1274,7 +1329,9 @@ button.onclick = async () => {
         }
       },
       emitVisionStats: (stats) => {
-        get('timing').textContent = stats.trackMs.toFixed(1) + ' ms'
+        const ms = motionCount ? motionMs / motionCount : stats.trackMs
+        motionMs = motionCount = 0
+        get('timing').textContent = ms.toFixed(1) + ' ms'
         slowReadings = stats.fps <= 1000 / TRACK_RESET_MS ? slowReadings + 1 : 0
         const slow = get('slow')
         slow.hidden = slowReadings < 3
@@ -1283,7 +1340,7 @@ button.onclick = async () => {
             'Tracking at ' +
             Math.round(stats.fps) +
             ' FPS · ' +
-            Math.round(stats.trackMs) +
+            Math.round(ms) +
             ' ms per frame. Fast gestures may be missed.'
         get('fps').textContent = Math.round(stats.fps) + ' fps'
       },
@@ -1367,8 +1424,8 @@ function restoreAfterReload() {
     ] = JSON.parse(raw)
     if (!Array.from(instrumentPicker.options).some((o) => o.value === selected)) return
     keyHeight.value = savedHeight ?? keyHeight.defaultValue
-    settings.tabletop = savedPosture === 'desk'
-    posture.value = settings.tabletop ? 'desk' : 'upright'
+    settings.tabletop = savedPosture === 'desk' || savedPosture === 'flat'
+    posture.value = settings.tabletop ? savedPosture : 'upright'
     horizontal.value = savedHorizontal ?? '50'
     settings.tipsOnly = tipsOnly.checked = savedTips === true
     widthControl.value = savedWidth ?? '100'

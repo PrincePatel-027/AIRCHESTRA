@@ -18,7 +18,7 @@ function percentile(values: number[], q: number) {
 }
 
 // Use audio timestamps and stable IDs. No frames are saved to disk.
-export function measureRest(tabletop = false, tipsOnly = false) {
+export function measureRest(tabletop = false, tipsOnly = false, flat = false) {
   let started: number | undefined,
     first: number | undefined,
     identity = ''
@@ -30,6 +30,13 @@ export function measureRest(tabletop = false, tipsOnly = false) {
   const medians: number[] = []
   const movements = new Map<string, number[]>()
   return (time: number, tracks: TrackedHand[]): Reading => {
+    if (flat) started ??= time
+    if (flat && time - started! > 4)
+      return {
+        done: true,
+        message:
+          'Using the current keys. Lift and tap over a key, or adjust the keyboard in Advanced tools.',
+      }
     if (tabletop && started === undefined && !tracks.length)
       return {
         done: false,
@@ -87,10 +94,10 @@ export function measureRest(tabletop = false, tipsOnly = false) {
     }
     medians.push(percentile(heights.slice(-movements.size), 0.5))
     const elapsed = time - (first ?? time)
-    if (elapsed < 2 || heights.length < 20 * movements.size)
+    if (elapsed < (flat ? 1 : 2) || heights.length < (flat ? 7 : 20) * movements.size)
       return {
         done: false,
-        message: 'Hold still · ' + Math.min(99, Math.floor(elapsed * 2) * 25) + '%',
+        message: 'Hold still · ' + Math.min(99, Math.floor(elapsed * (flat ? 4 : 2)) * 25) + '%',
       }
     const spans = [...movements.values()].map((v) => percentile(v, 0.95) - percentile(v, 0.05))
     const noise = percentile(spans, 0.9)
@@ -108,14 +115,20 @@ export function measureRest(tabletop = false, tipsOnly = false) {
     const travel = Math.max(floor, Math.ceil(noise * 1500))
     // At a shallow camera angle most of the desk is near the bottom edge.
     // Keep space for the actual tap, trimming only surplus padding.
-    const bottom = tabletop ? Math.min(1, high + padding) : high + padding
+    const bottom = flat
+      ? Math.min(1, high + 0.04)
+      : tabletop
+        ? Math.min(1, high + padding)
+        : high + padding
     const keyHeight = Math.max(
       Math.round(200 * BAND_HALF_HEIGHT),
-      Math.ceil((bottom - low + 0.06) * 100),
+      Math.ceil((bottom - low + (flat ? 0.14 : 0.06)) * 100),
     )
-    const center = tabletop
-      ? Math.round((low + high + travel / 1000) * 50)
-      : Math.round((low + bottom - 0.06) * 50)
+    const center = flat
+      ? Math.round((low + high - 0.1) * 50)
+      : tabletop
+        ? Math.round((low + high + travel / 1000) * 50)
+        : Math.round((low + bottom - 0.06) * 50)
     if (
       byHand.size > 1 &&
       [...byHand.values()].some(
@@ -123,7 +136,7 @@ export function measureRest(tabletop = false, tipsOnly = false) {
       )
     )
       return { done: true, message: 'Bring both hands to the same height and retry.' }
-    if (tabletop && high + travel / 1000 + 0.02 > 1)
+    if (!flat && tabletop && high + travel / 1000 + 0.02 > 1)
       return {
         done: true,
         message:
@@ -150,7 +163,7 @@ export function measureRest(tabletop = false, tipsOnly = false) {
       return { done: true, message: 'Too much finger movement. Hold still and retry.' }
     return {
       done: true,
-      keyHeight,
+      keyHeight: flat ? Math.ceil(keyHeight / 2) * 2 : keyHeight,
       center: clampCenter(center, keyHeight),
       travel,
       span,
