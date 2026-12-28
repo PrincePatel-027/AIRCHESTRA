@@ -1,3 +1,4 @@
+import { contactKeys } from './contact'
 import { flatCamera, flatTaps } from './flat'
 import { openCamera, cpuLoader } from './startup'
 import { cpuDetector } from './detector'
@@ -93,8 +94,11 @@ let stream: MediaStream | undefined
 let engine: ReturnType<typeof createVisionEngine> | undefined
 let playable: ReturnType<typeof createPlayable> | undefined
 let taps: ReturnType<typeof flatTaps> | undefined
+let contact: ReturnType<typeof contactKeys> | undefined
+const isRest = () => instrument === 'keys' && posture.value === 'desk'
 const isFlat = () => instrument === 'keys' && posture.value === 'flat'
 function clearTaps() {
+  contact?.reset(audioNow())
   taps?.reset(audioNow())
   for (const key of buttons.values()) key.classList.remove('raised')
 }
@@ -127,7 +131,8 @@ function renderQuick() {
   if (view?.done) check = undefined
   const active = !!check
   advanced.hidden = active
-  get('tips-label').hidden = active || instrument !== 'keys' || !settings.tabletop || isFlat()
+  get('tips-label').hidden =
+    active || instrument !== 'keys' || !settings.tabletop || isFlat() || isRest()
   posture.hidden = active || instrument !== 'keys'
   fit.hidden = active || instrument !== 'keys'
   if (active || instrument !== 'keys') feedback.hidden = true
@@ -771,6 +776,11 @@ function applyInstrument(selected: LabInstrumentId) {
     get('extra').textContent =
       'Keep your fingertips visible over the keys. This mode detects movement without a skeleton and plays short notes.'
   }
+  if (isRest()) {
+    hint = 'Rest flat. Lift one finger until its key turns mint, then lower it to play.'
+    get('extra').textContent =
+      'One finger per hand. Rest for a moment after moving to another key. For sustained notes and slides choose Tabletop · hover.'
+  }
   cancelQuick()
   keys.classList.toggle('flat', isFlat())
   get('rates').hidden = true
@@ -837,7 +847,7 @@ tipsOnly.onchange = () => {
 posture.onchange = () => {
   horizontal.value = '50'
   settings.tabletop = posture.value !== 'upright'
-  if (isFlat()) {
+  if (isFlat() || isRest()) {
     keyHeight.value = '42'
     height.value = '79'
     widthControl.value = '100'
@@ -874,15 +884,20 @@ function beginFit() {
   cancelQuick()
   tapTrial.interrupt('fit started', audioNow())
   resetGestures()
-  measuring = measureRest(settings.tabletop, settings.tipsOnly || isFlat(), isFlat())
+  measuring = measureRest(
+    settings.tabletop,
+    isRest() ? false : settings.tipsOnly || isFlat(),
+    isFlat() || isRest(),
+  )
   trial.disabled = true
   fit.textContent = 'Cancel fit'
   feedback.hidden = false
-  feedback.textContent = isFlat()
-    ? 'Rest flat for a moment. You can cancel to use the current keys.'
-    : settings.tabletop
-      ? 'Hover your fingertips above the desk for two seconds.'
-      : 'Hold one or both hands comfortably open for two seconds.'
+  feedback.textContent =
+    isFlat() || isRest()
+      ? 'Rest flat for a moment. You can cancel to use the current keys.'
+      : settings.tabletop
+        ? 'Hover your fingertips above the desk for two seconds.'
+        : 'Hold one or both hands comfortably open for two seconds.'
   renderTrial()
 }
 get('restore').onclick = () => {
@@ -957,9 +972,13 @@ function drawKeys(frame: VisionFrame, view: FingerView[]) {
     settings.tabletop && (settings.tipsOnly || frame.hands.some((h) => croppedHand(h.landmarks)))
   const message = !frame.hands.length
     ? 'Show one or both hands.'
-    : partial
-      ? 'Fingertip tracking · Keep three or more tips visible. Tap one finger at a time.'
-      : 'Tracking your hands'
+    : isRest()
+      ? view.length
+        ? 'Rest flat · Lift until mint, then tap down.'
+        : 'Hold your hands still with fingers visible.'
+      : partial
+        ? 'Fingertip tracking · Keep three or more tips visible. Tap one finger at a time.'
+        : 'Tracking your hands'
   if (status.textContent !== message) status.textContent = message
   observeTrial(
     frame,
@@ -1027,6 +1046,7 @@ function stop(reason = 'camera stopped') {
   playable = undefined
   engine?.stop()
   clearTaps()
+  contact = undefined
   taps = undefined
   engine = undefined
   if (measuring) finishFit('Fit interrupted. Your settings are unchanged.')
@@ -1193,6 +1213,7 @@ button.onclick = async () => {
       emitLog: () => {},
       onKeysFrame: drawKeys,
     }
+    contact = contactKeys(callbacks)
     taps = flatTaps(callbacks)
     const capture = flatCamera()
     const current = createVisionEngine(callbacks)
@@ -1303,7 +1324,18 @@ button.onclick = async () => {
         }
         renderTracking(trackingReadout.push(frame, tracks))
         if (!measuring) {
-          if (instrument === 'keys') current.push(trackedFrame)
+          if (isRest()) {
+            const { view, raised } = contact!.push(
+              frame.time,
+              tracks,
+              keysLayout,
+              settings.center,
+              settings.halfHeight,
+              settings.travel,
+            )
+            for (const [note, key] of buttons) key.classList.toggle('raised', raised.has(note))
+            drawKeys(trackedFrame, view)
+          } else if (instrument === 'keys') current.push(trackedFrame)
           else {
             labChecks.frame(spatialFrame(trackedFrame), layout)
             if (instrument === 'guitar')
@@ -1312,8 +1344,9 @@ button.onclick = async () => {
             drawInstrument(trackedFrame)
           }
           if (performance.now() - lastSeen > 3000)
-            status.textContent =
-              'No hands detected. Show an open palm in good light. If it is already visible, restart tracking.'
+            status.textContent = isRest()
+              ? 'Tracking lost. Show your knuckles and fingertips, then rest again.'
+              : 'No hands detected. Show an open palm in good light. If it is already visible, restart tracking.'
           return
         }
         drawHands(g, tracks)
@@ -1321,7 +1354,13 @@ button.onclick = async () => {
           ? 'Keep your forearms supported and hover just above the desk.'
           : 'Hold your hands comfortably open.'
         const reading = measuring(frame.time, tracks)
-        if (isFlat() && !reading.done)
+        if (isRest() && !reading.done && !tracks.length)
+          reading.message =
+            'Keep your fingertips and knuckles in view. Rest flat once the markers appear.'
+        else if (isRest() && reading.done && reading.center === undefined)
+          reading.message =
+            'Fit incomplete. Using the current layout. Keep your hands visible and choose Fit to hands to retry.'
+        else if (isFlat() && !reading.done)
           reading.message =
             'Rest flat for fitting. If no hand is found, the current keyboard will activate automatically.'
         if (settings.tabletop) status.textContent = reading.message
@@ -1346,7 +1385,7 @@ button.onclick = async () => {
           ((frames - sampleFrames) * 1000) / Math.max(1, now - sampleTime),
         )
         const rates = get('rates')
-        rates.hidden = !isFlat() || !!measuring || !motionCount
+        rates.hidden = !(isFlat() || isRest()) || !!measuring || (isFlat() && !motionCount)
         if (!rates.hidden)
           rates.textContent =
             'Video ' +
@@ -1457,7 +1496,8 @@ function restoreAfterReload() {
     ] = JSON.parse(raw)
     if (!Array.from(instrumentPicker.options).some((o) => o.value === selected)) return
     keyHeight.value = savedHeight ?? keyHeight.defaultValue
-    settings.tabletop = savedPosture === 'desk' || savedPosture === 'flat'
+    settings.tabletop =
+      savedPosture === 'desk' || savedPosture === 'flat' || savedPosture === 'hover'
     posture.value = settings.tabletop ? savedPosture : 'upright'
     horizontal.value = savedHorizontal ?? '50'
     settings.tipsOnly = tipsOnly.checked = savedTips === true
