@@ -29,6 +29,7 @@
               <option value="tone">Original tone</option>
               <option value="piano">Studio piano · synth</option>
             </select>
+            <button id="fit" disabled>Fit to hands</button>
             <button id="quick" disabled>Quick check</button>
           </div>
           <div class="guide tools">
@@ -48,6 +49,7 @@
             </div>
             <div id="keys" aria-label="C major keyboard"></div>
           </div>
+          <p id="feedback" role="status" hidden></p>
           <p id="instrument-state" hidden></p>
         </div>
         <aside>
@@ -56,10 +58,7 @@
           <button id="restart-tracking" hidden>Restart tracking on CPU</button>
           <div class="row"><span>Hands</span><b id="hands">0 / 2</b></div>
           <div class="row"><span>Playing</span><b id="notes">—</b></div>
-          <p id="slow" hidden>
-            Tracking is slow. Close other camera apps or tabs. Long frame gaps can interrupt held
-            notes.
-          </p>
+          <p id="slow" hidden></p>
           <h2>Also try</h2>
           <p id="extra"></p>
           <details id="advanced">
@@ -92,11 +91,10 @@
               <hr />
               <h2>Calibration</h2>
               <div class="tools">
-                <button id="fit" disabled>Fit to hands</button><button id="restore">Reset</button>
+                <button id="restore">Reset</button>
               </div>
-              <p id="feedback" role="status">
-                Hold your fingers still for two seconds during fitting. Notes pause while you fit.
-              </p>
+              <label for="width">Keyboard width <output id="width-value"></output></label>
+              <input id="width" type="range" min="40" max="100" step="1" value="100" />
               <label for="height">Keyboard height <output id="level"></output></label
               ><input id="height" type="range" min="18" max="83" step="1" />
               <label for="travel">Press distance <output id="distance"></output></label

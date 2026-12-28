@@ -7,7 +7,7 @@ import type { VisionEngineOptions } from '../engine'
 import { degreeToMidi } from '../../contracts/instruments'
 import type { ControlChange, PitchBend, PlayableInstrumentId } from '../../contracts/types'
 import { createVisionEngine } from '../engine'
-import { measureRest } from './calibration'
+import { measureRest, fittedWidth, resizeKeys } from './calibration'
 import { createTrialMachine, INTENDED_TAPS, type TrialCounts } from './trial'
 import { createLabChecks } from './checks'
 import { createTrackingReadout, type TrackingReadout } from './tracking'
@@ -29,7 +29,9 @@ const height = get<HTMLInputElement>('height')
 const travel = get<HTMLInputElement>('travel')
 const status = get('status')
 type LabInstrumentId = PlayableInstrumentId
-const keysLayout = resolveInstrumentLayout('keys', DEFAULT_KEY, DEFAULT_SCALE, false)
+const widthControl = get<HTMLInputElement>('width')
+const originalKeys = resolveInstrumentLayout('keys', DEFAULT_KEY, DEFAULT_SCALE, false)
+let keysLayout = originalKeys
 let instrument: LabInstrumentId = 'keys'
 let layout = keysLayout
 const settings = {
@@ -84,6 +86,8 @@ function renderQuick() {
   if (view?.done) check = undefined
   const active = !!check
   advanced.hidden = active
+  fit.hidden = active || instrument !== 'keys'
+  if (active || instrument !== 'keys') feedback.hidden = true
   skip.hidden = !active
   confirmStep.hidden = !active || !view?.manual
   quick.textContent = active ? 'Stop check' : 'Quick check'
@@ -187,6 +191,7 @@ function renderTrial(note?: string) {
           : 'Start tap test'
   trial.textContent = running ? 'Finish test' : pending ? 'Cancel test' : startLabel
   quick.disabled = trial.disabled || pending || running
+  fit.disabled = (!measuring && trial.disabled) || pending || running || instrument !== 'keys'
   advanced.querySelector('summary')!.textContent =
     pending || running
       ? 'Advanced tools · Test active'
@@ -354,7 +359,13 @@ function unlock() {
 }
 // Standalone diagnostic tones. No access to other lanes or their sample assets.
 const pianoWaves = new WeakMap<AudioContext, PeriodicWave>()
-function play(id: string, note: number, velocity: number) {
+function play(
+  id: string,
+  note: number,
+  velocity: number,
+  crossed: readonly number[] = [],
+  frameGap = 0.1,
+) {
   release(id)
   const ctx = audio!
   const tone = ctx.createOscillator(),
@@ -373,7 +384,25 @@ function play(id: string, note: number, velocity: number) {
     tone.setPeriodicWave(wave)
   } else tone.type = 'triangle'
   tone.frequency.value = 440 * 2 ** ((note - 69) / 12)
-  const t = ctx.currentTime
+  // Sequence skipped keys on the audio clock, with a short attack at each crossing.
+  const start = ctx.currentTime
+  const spacing = Math.min(
+    0.028,
+    Math.max(0.01, Math.min(0.14, frameGap * 0.8) / Math.max(1, crossed.length)),
+  )
+  for (const [i, key] of crossed.entries()) {
+    const at = start + i * spacing
+    tone.frequency.setValueAtTime(440 * 2 ** ((key - 69) / 12), at)
+    gain.gain.setValueAtTime(0, at)
+    gain.gain.linearRampToValueAtTime(0.05 * velocity, at + spacing * 0.2)
+    gain.gain.linearRampToValueAtTime(0, at + spacing)
+    buttons.get(key)?.animate([{ backgroundColor: '#ffbe65' }, { backgroundColor: '#e7f7f0ba' }], {
+      duration: 120,
+      delay: i * spacing * 1000,
+    })
+  }
+  const t = start + spacing * crossed.length
+  tone.frequency.setValueAtTime(440 * 2 ** ((note - 69) / 12), t)
   gain.gain.setValueAtTime(0, t)
   gain.gain.linearRampToValueAtTime(0.065 * velocity, t + (piano ? 0.003 : 0.008))
   if (piano) {
@@ -391,7 +420,7 @@ function play(id: string, note: number, velocity: number) {
     filter?.disconnect()
     gain.disconnect()
   }
-  tone.start(t)
+  tone.start(start)
   voices.set(id, { tone, gain, note })
   refresh()
 }
@@ -665,7 +694,7 @@ function applyInstrument(selected: LabInstrumentId) {
   instrument = selected
   thereminVolume = 0.8
   labChecks.select(selected)
-  layout = playableLayout(selected)
+  layout = selected === 'keys' ? keysLayout : playableLayout(selected)
   instrumentPicker.value = selected
   hint =
     selected === 'keys'
@@ -747,6 +776,7 @@ function finishFit(message: string) {
   fit.textContent = 'Fit to hands'
   fit.disabled = !engine || instrument !== 'keys'
   trial.disabled = !engine
+  feedback.hidden = false
   feedback.textContent = message
   renderTrial()
 }
@@ -760,14 +790,16 @@ fit.onclick = () => {
   measuring = measureRest()
   trial.disabled = true
   fit.textContent = 'Cancel fit'
-  feedback.textContent = 'Keep your fingers still in playing position.'
+  feedback.hidden = false
+  feedback.textContent = 'Hold one or both hands comfortably open for two seconds.'
   renderTrial()
 }
 get('restore').onclick = () => {
   height.value = String(keysLayout.lines[0].y * 100)
+  widthControl.value = '100'
   travel.value = travel.defaultValue
   calibrate()
-  finishFit('Original keyboard height and press distance restored.')
+  finishFit('Original keyboard size and sensitivity restored.')
 }
 function calibrate() {
   tapTrial.interrupt('calibration changed', audioNow())
@@ -775,13 +807,21 @@ function calibrate() {
   if (measuring) finishFit('Using manual settings.')
   get('level').textContent = height.value + '%'
   resetGestures()
+  keysLayout = resizeKeys(originalKeys, Number(widthControl.value))
+  if (instrument === 'keys') layout = keysLayout
+  get('width-value').textContent = widthControl.value + '%'
+  for (const line of keysLayout.lines) {
+    const key = buttons.get(line.resolvedNote!)!
+    key.style.left = line.x0 * 100 + '%'
+    key.style.width = (line.x1 - line.x0) * 100 + '%'
+  }
   settings.center = Number(height.value) / 100
   settings.travel = Number(travel.value) / 1000
   get('distance').textContent = (settings.travel * 100).toFixed(1) + '%'
   keys.style.top = (settings.center - BAND_HALF_HEIGHT) * 100 + '%'
   keys.style.height = 2 * BAND_HALF_HEIGHT * 100 + '%'
 }
-height.oninput = travel.oninput = calibrate
+widthControl.oninput = height.oninput = travel.oninput = calibrate
 calibrate()
 
 function observeTrial(frame: VisionFrame, pressed: boolean) {
@@ -963,17 +1003,21 @@ button.onclick = async () => {
       model.close()
       return
     }
+    let previousFrame = 0,
+      frameGap = 0.1
     const callbacks: VisionEngineOptions = {
       predict: false,
       experimentalKeys: settings,
       layoutResolver: {
         current: (chordDegree = 0) =>
-          resolveInstrumentLayout(instrument, DEFAULT_KEY, DEFAULT_SCALE, false, chordDegree),
+          instrument === 'keys'
+            ? keysLayout
+            : resolveInstrumentLayout(instrument, DEFAULT_KEY, DEFAULT_SCALE, false, chordDegree),
         stop: () => {},
       },
       now: () => ctx.currentTime,
       id: () => String(++next),
-      emitNote: (e) => {
+      emitNote: (e, crossed) => {
         if (check) {
           check.press(e.id, e.note)
           renderQuick()
@@ -986,7 +1030,7 @@ button.onclick = async () => {
         else if (e.instrument === 'guitar') playGuitar(e.id, e.note, e.velocity)
         else if (e.instrument === 'sitar' || e.instrument === 'theremin')
           playSustained(e.id, e.instrument, e.note, e.velocity)
-        else play(e.id, e.note, e.velocity)
+        else play(e.id, e.note, e.velocity, crossed, frameGap)
         const usesNoteTarget =
           e.instrument === 'keys' ||
           e.instrument === 'tabla' ||
@@ -1046,6 +1090,7 @@ button.onclick = async () => {
     clearTimeout(startupTimer)
     button.textContent = 'Stop camera'
     let lastSeen = performance.now()
+    let slowReadings = 0
     tracking = monitorSession({
       track,
       model,
@@ -1076,6 +1121,8 @@ button.onclick = async () => {
       },
       resume(cpu) {
         lastSeen = performance.now()
+        slowReadings = 0
+        get('slow').hidden = true
         restartTracking.hidden = false
         restartTracking.disabled = false
         restartTracking.textContent = loader.direct()
@@ -1100,6 +1147,8 @@ button.onclick = async () => {
       emitHandFrame: (frame, tracks) => {
         if (track.muted || document.hidden) return
         if (tracks.length) lastSeen = performance.now()
+        frameGap = frame.time - previousFrame
+        previousFrame = frame.time
         const trackedFrame = { ...frame, tracks }
         renderTracking(trackingReadout.push(frame, tracks))
         if (!measuring) {
@@ -1117,12 +1166,14 @@ button.onclick = async () => {
           return
         }
         drawHands(g, tracks)
-        status.textContent = 'Fitting keyboard · notes paused'
+        status.textContent = 'Hold your hands comfortably open.'
         const reading = measuring(frame.time, tracks)
         if (feedback.textContent !== reading.message) feedback.textContent = reading.message
         if (!reading.done) return
         finishFit(reading.message)
         if (reading.center !== undefined && reading.travel !== undefined) {
+          if (reading.span !== undefined)
+            widthControl.value = String(fittedWidth(originalKeys, reading.span))
           height.value = String(reading.center)
           travel.value = String(reading.travel)
           calibrate()
@@ -1130,7 +1181,16 @@ button.onclick = async () => {
       },
       emitVisionStats: (stats) => {
         get('timing').textContent = stats.trackMs.toFixed(1) + ' ms'
-        get('slow').hidden = stats.fps > 1000 / TRACK_RESET_MS
+        slowReadings = stats.fps <= 1000 / TRACK_RESET_MS ? slowReadings + 1 : 0
+        const slow = get('slow')
+        slow.hidden = slowReadings < 3
+        if (!slow.hidden)
+          slow.textContent =
+            'Tracking at ' +
+            Math.round(stats.fps) +
+            ' FPS · ' +
+            Math.round(stats.trackMs) +
+            ' ms per frame. Fast gestures may be missed.'
         get('fps').textContent = Math.round(stats.fps) + ' fps'
       },
     })
@@ -1169,7 +1229,14 @@ window.addEventListener('pagehide', () => {
     if (stream)
       sessionStorage.setItem(
         restoreKey,
-        JSON.stringify([instrument, sound.value, height.value, travel.value, target.value]),
+        JSON.stringify([
+          instrument,
+          sound.value,
+          height.value,
+          travel.value,
+          target.value,
+          widthControl.value,
+        ]),
       )
     else sessionStorage.removeItem(restoreKey)
   } catch {
@@ -1184,8 +1251,9 @@ function restoreAfterReload() {
     const navigation = performance.getEntriesByType('navigation')[0] as
       PerformanceNavigationTiming | undefined
     if (!raw || navigation?.type !== 'reload') return
-    const [selected, voice, center, distance, goal] = JSON.parse(raw)
+    const [selected, voice, center, distance, goal, savedWidth] = JSON.parse(raw)
     if (!Array.from(instrumentPicker.options).some((o) => o.value === selected)) return
+    widthControl.value = savedWidth ?? '100'
     height.value = center
     travel.value = distance
     calibrate()
