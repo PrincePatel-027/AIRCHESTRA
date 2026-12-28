@@ -10,6 +10,7 @@ type Reading = {
   done: boolean
   center?: number
   travel?: number
+  width?: number
   span?: number
 }
 function percentile(values: number[], q: number) {
@@ -206,4 +207,131 @@ export function resizeKeys(
 export function clampCenter(center: number, keyHeight: number) {
   const edge = Math.ceil(keyHeight / 2)
   return Math.max(edge, Math.min(100 - edge, center))
+}
+
+// With uneven finger spacing a span-only fit can put two fingertips on one
+// key. Search the same width and offset that the manual controls can render.
+// Prefer distinct keys, then the middle of each key. Run only at fit time.
+function fitTargets(layout: ResolvedInstrument, xs: number[], preferred: number, center: number) {
+  let best = { width: preferred, horizontal: center, cost: Infinity }
+  const lines = layout.lines
+  for (let width = 40; width <= 100; width++) {
+    const step = ((lines[0].x1 - lines[0].x0) * width) / 100
+    const anchor = clampHorizontal(layout, width, center)
+    for (let shift = -10; shift <= 10; shift++) {
+      const horizontal =
+        Math.round(clampHorizontal(layout, width, anchor + shift * step * 5) * 10) / 10
+      const left = horizontal / 100 + ((lines[0].x0 - 0.5) * width) / 100
+      let cost = ((width - preferred) / 40) ** 2 + (shift / 30) ** 2
+      let previous = -1
+      for (const x of xs) {
+        const position = (x - left) / step
+        const key = Math.floor(position)
+        if (key < 0 || key >= lines.length) cost += 10
+        else if (key === previous) cost += 2
+        cost += (position - key - 0.5) ** 2
+        previous = key
+      }
+      if (cost < best.cost) best = { width, horizontal, cost }
+    }
+  }
+  return best
+}
+
+// Curl detection learns each finger separately. A clipped thumb should not
+// restart the keyboard fit for the other nine fingers.
+export function measurePalm(layout: ResolvedInstrument) {
+  const history: {
+    xs: number[]
+    left: number
+    right: number
+    top: number
+    bottom: number
+    span: number
+    time: number
+  }[] = []
+  let start: number | undefined
+  return (time: number, tracks: TrackedHand[]): Reading => {
+    start ??= time
+    if (time - start > 7)
+      return {
+        done: true,
+        message: 'Fit incomplete. Use Fit to hands when the fingertips are in view.',
+      }
+    const groups = tracks
+      .map(({ hand: h }) => TIPS.map((i) => h.landmarks[i]).filter(inFrame))
+      .filter((a) => a.length >= 3)
+    if (!groups.length)
+      return { done: false, message: 'Show your open fingers and knuckles over the desk.' }
+    const tips = groups.flat()
+    const xs = tips.map((p) => p.x),
+      ys = tips.map((p) => p.y)
+    const widths = groups.map(
+      (g) => Math.max(...g.map((p) => p.x)) - Math.min(...g.map((p) => p.x)),
+    )
+    history.push({
+      xs: xs.sort((a, b) => a - b),
+      left: Math.min(...xs),
+      right: Math.max(...xs),
+      top: Math.min(...ys),
+      bottom: Math.max(...ys),
+      span: Math.min(...widths),
+      time,
+    })
+    while (history.length && time - history[0].time > 1.6) history.shift()
+    if (history.length < 6 || time - history[0].time < 0.95)
+      return { done: false, message: 'Rest your hands on the desk with fingers extended.' }
+    const mid = (field: 'left' | 'right' | 'top' | 'bottom' | 'span') =>
+      percentile(
+        history.map((v) => v[field]),
+        0.5,
+      )
+    const left = mid('left'),
+      right = mid('right'),
+      top = mid('top'),
+      bottom = mid('bottom')
+    if (
+      history.filter(
+        (v) =>
+          Math.max(
+            Math.abs(v.left - left),
+            Math.abs(v.right - right),
+            Math.abs(v.top - top),
+            Math.abs(v.bottom - bottom),
+          ) < 0.06,
+      ).length <
+      history.length * 0.65
+    )
+      return { done: false, message: 'Keep both hands still for a moment.' }
+    const keyHeight = Math.min(60, Math.max(28, 2 * Math.ceil((bottom - top + 0.12) * 50)))
+    const count = percentile(
+      history.map((v) => v.xs.length),
+      0.5,
+    )
+    const matching = history.filter((v) => v.xs.length === count)
+    const positions = Array.from({ length: count }, (_, i) =>
+      percentile(
+        matching.map((v) => v.xs[i]),
+        0.5,
+      ),
+    )
+    const span = mid('span')
+    const { width, horizontal } = fitTargets(
+      layout,
+      positions,
+      fittedWidth(layout, span, right - left),
+      (left + right) * 50,
+    )
+    return {
+      done: true,
+      span,
+      extent: right - left,
+      width,
+      horizontal,
+      keyHeight,
+      center: clampCenter(Math.round((top + bottom) * 50), keyHeight),
+      travel: 18,
+      message: 'Fit applied. Keep your fingers extended until the mint rings appear.',
+    }
+  }
 }
