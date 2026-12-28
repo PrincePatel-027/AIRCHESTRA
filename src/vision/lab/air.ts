@@ -1,0 +1,446 @@
+import { CAMERA_HEIGHT, CAMERA_WIDTH } from '../../contracts/constants'
+import type { VisionEngineOptions } from '../engine'
+import { TIPS, inFrame, KEY_FRAME_GAP_MS, type FingerView } from '../gestures/keys'
+import type { TrackedHand } from '../hands'
+import type { ResolvedInstrument } from '../layouts'
+
+type Point = TrackedHand['hand']['landmarks'][number]
+type Motion = { y: number; z: number }
+type Sample = { tip: Motion; joint: Motion }
+type Pose = ReturnType<typeof basis>
+type Profile = Motion & { travel: number }
+type Finger = {
+  samples: Sample[]
+  rest?: Sample
+  noise: number
+  last: number
+  neutral?: number
+  origin?: Sample
+  pending: boolean
+  note?: number
+}
+type Hand = {
+  first: Pose
+  last: Pose
+  previous: Point[]
+  direction: number
+  center: number
+  fingers: Map<number, Finger>
+}
+export type AirFinger = FingerView & { amount: number; note: number }
+type Lesson = { start?: number; peak?: Motion; previous: Map<number, Motion>; id?: number }
+const aspect = CAMERA_WIDTH / CAMERA_HEIGHT
+const gap = KEY_FRAME_GAP_MS / 1000 + 1e-8
+const median = (v: number[]) => {
+  const a = v.sort((a, b) => a - b)
+  return (a[Math.floor((a.length - 1) / 2)] + a[Math.floor(a.length / 2)]) / 2
+}
+const clamp = (n: number, low: number, high: number) => Math.min(high, Math.max(low, n))
+const len = (m: Motion) => Math.hypot(m.y, m.z)
+const project = (m: Motion, p: Motion) => m.y * p.y + m.z * p.z
+const diff = (a: Motion, b: Motion) => ({ y: a.y - b.y, z: a.z - b.z })
+
+// Least-squares axis across the four knuckles. Each hand has its own angle,
+// scale, and origin, even when the wrists are at very different heights.
+function basis({ hand }: TrackedHand, time: number) {
+  const p = hand.landmarks
+  const mean = (f: (v: Point) => number) => [5, 9, 13, 17].reduce((s, i) => s + f(p[i]), 0) / 4
+  const across = (f: (v: Point) => number) =>
+    0.9 * (f(p[17]) - f(p[5])) + 0.3 * (f(p[13]) - f(p[9]))
+  const dx = across((v) => v.x) * aspect,
+    dy = across((v) => v.y)
+  const scale = Math.max(0.001, Math.hypot(dx, dy))
+  return {
+    x: mean((v) => v.x),
+    y: mean((v) => v.y),
+    dx: dx / scale,
+    dy: dy / scale,
+    scale,
+    side: hand.handedness,
+    time,
+  }
+}
+
+// Express each fingertip and the joint behind it in the hand's initial
+// orientation. Vertical travel is relative to the knuckle, in palm widths.
+// Depth is optional and only affects sound after a demonstrated tap.
+function sample(p: Point[], tip: number, first: Pose, now: Pose): Sample | undefined {
+  const base = p[tip === 4 ? 5 : tip - 3]
+  if (![base, p[tip - 1], p[tip]].every(inFrame)) return
+  const sin = first.dy * now.dx - first.dx * now.dy
+  const cos = first.dx * now.dx + first.dy * now.dy
+  const relative = (v: Point) => ({
+    y: ((v.x - base.x) * aspect * sin + (v.y - base.y) * cos) / now.scale,
+    z: (((v.z ?? 0) - (base.z ?? 0)) * aspect) / now.scale,
+  })
+  const a = relative(p[tip]),
+    b = relative(p[tip - 1])
+  if (!Number.isFinite(len(a) + len(b))) return
+  return { tip: a, joint: b }
+}
+
+function neutral(f: Finger, s: Sample) {
+  f.samples.push(s)
+  if (f.samples.length < 6) return
+  const midpoint = (k: keyof Sample) => ({
+    y: median(f.samples.map((v) => v[k].y)),
+    z: median(f.samples.map((v) => v[k].z)),
+  })
+  const tip = midpoint('tip'),
+    joint = midpoint('joint')
+  const noise = median(f.samples.map((v) => Math.abs(v.tip.y - tip.y)))
+  if (noise > 0.04 || Math.abs(s.tip.y - tip.y) > 0.065) {
+    f.samples.shift()
+    return
+  }
+  f.rest = { tip, joint }
+  f.noise = noise
+  f.samples = []
+}
+function follow(rest: Motion, value: Motion, rate: number) {
+  rest.y += (value.y - rest.y) * rate
+  rest.z += (value.z - rest.z) * rate
+}
+const normal: Profile = { y: 1, z: 0, travel: 0.068 }
+
+function shiftOrigin(h: Hand, p: Point[], pose: Pose) {
+  // Shift all five camera references when the whole hand rises or falls.
+  // Requiring fingertip agreement avoids trusting an isolated palm jump.
+  const movement = TIPS.filter((i) => inFrame(p[i]) && inFrame(h.previous[i])).map(
+    (i) => p[i].y - h.previous[i].y,
+  )
+  if (movement.length >= 3) {
+    const dy = median(movement)
+    const palmDy = pose.y - h.last.y
+    if (
+      Math.abs(dy) > pose.scale * 0.02 &&
+      palmDy * dy > 0.4 * dy * dy &&
+      movement.filter((m) => Math.abs(m - dy) < pose.scale * 0.04).length >=
+        Math.min(movement.length, 4)
+    ) {
+      for (const finger of h.fingers.values())
+        if (finger.origin) {
+          finger.origin.tip.y += dy
+          finger.origin.joint.y += dy
+        }
+    }
+  }
+  h.previous = p
+}
+
+function readFinger(
+  h: Hand,
+  p: Point[],
+  pose: Pose,
+  point: number,
+  index: number,
+  profile: Profile,
+  effort: number,
+) {
+  const time = pose.time
+  const s = sample(p, point, h.first, pose)
+  if (!s) return
+  let f = h.fingers.get(point)
+  if (!f || time - f.last > gap) {
+    f = { samples: [], noise: 0, last: time, pending: false }
+    h.fingers.set(point, f)
+  }
+  f.last = time
+  const camera = (v: Point) => ({ y: v.y, z: (v.z ?? 0) * aspect })
+  const raw = { tip: camera(p[point]), joint: camera(p[point - 1]) }
+  if (!f.rest) {
+    neutral(f, s)
+    if (f.rest) {
+      f.neutral = time
+      f.origin = raw
+    }
+    return
+  }
+  const delta = diff(s.tip, f.rest.tip),
+    joint = diff(s.joint, f.rest.joint)
+  const travel = (part: keyof Sample, axis: Motion) =>
+    f.origin ? project(diff(raw[part], f.origin[part]), axis) / pose.scale : 0
+  const relative = project(delta, profile)
+  const cameraTip = travel('tip', profile),
+    cameraJoint = travel('joint', profile)
+  const threshold =
+    Math.max(0.027, profile.travel * effort, Math.min(0.058, f.noise * 1.45)) *
+    (point === 4 ? 1.32 : 0.86)
+  // A jumping knuckle can move a stationary tip in hand coordinates.
+  // Limit its influence and require real camera travel before a strike.
+  const amount =
+    cameraTip * 0.75 + clamp(relative, cameraTip - threshold, cameraTip + threshold) * 0.25
+  const support = cameraJoint
+  const key = h.center + (index - 2) * h.direction
+  return {
+    point,
+    key,
+    f,
+    s,
+    raw,
+    delta,
+    joint,
+    amount,
+    support,
+    threshold,
+    relative,
+    travel,
+    cameraTip,
+  }
+}
+
+export function airKeys(events: Pick<VisionEngineOptions, 'id' | 'emitNote' | 'emitOff'>) {
+  const hands = new Map<number, Hand>()
+  const voices = new Map<number, string>()
+  let profile = normal
+  let lesson: Lesson | undefined
+  let message = ''
+  let messageUntil = 0
+  function reset(time: number) {
+    for (const id of voices.values()) events.emitOff({ id, time })
+    hands.clear()
+    voices.clear()
+    lesson = undefined
+    message = ''
+  }
+  function teach(time: number) {
+    reset(time)
+    lesson = { previous: new Map() }
+  }
+
+  // A demonstrated stroke has to come from one index finger and return to
+  // neutral. Store only its direction and distance for this camera session.
+  function learn(v: NonNullable<ReturnType<typeof readFinger>>, id: number, time: number) {
+    const { delta, joint, f } = v
+    if (lesson && (lesson.id === undefined || lesson.id === id)) {
+      message = 'Dip your index finger once, pause briefly, then let it rise.'
+      const distance = len(delta)
+      const min = Math.max(0.045, 2.1 * f.noise)
+      if (
+        distance > min &&
+        distance < 0.55 &&
+        v.travel('tip', delta) > 0.4 * distance * distance &&
+        project(delta, joint) > distance * distance * 0.14
+      ) {
+        const previous = lesson.previous.get(id)
+        if (previous && project(previous, delta) > 0.7 * len(previous) * distance) {
+          if (!lesson.peak || distance > len(lesson.peak)) lesson.peak = delta
+          lesson.id = id
+        }
+        lesson.previous.set(id, delta)
+      } else lesson.previous.delete(id)
+      if (lesson.peak) {
+        const peak = lesson.peak,
+          d = len(peak)
+        message = 'Return to your resting position.'
+        if (distance < d * 0.42) {
+          profile = { y: peak.y / d, z: peak.z / d, travel: clamp(d * 0.5, 0.035, 0.115) }
+          lesson = undefined
+          message = 'Tap learned. Play with that movement.'
+          messageUntil = time + 3
+          for (const hand of hands.values())
+            for (const finger of hand.fingers.values()) finger.neutral = undefined
+        }
+      }
+    }
+  }
+  function push(time: number, tracks: TrackedHand[], layout: ResolvedInstrument, effort = 1) {
+    const lines = layout.lines
+    const desired = new Map<number, number[]>()
+    const view: AirFinger[] = []
+    const current = tracks
+      .map((track) => ({ track, pose: basis(track, time) }))
+      .filter((v) => v.pose.scale > 0.055)
+    const seen = new Set<number>()
+    const mid = (lines.length - 1) / 2
+    if (!lesson && time > messageUntil) message = ''
+    const learning = !!lesson
+    if (lesson) {
+      if (lesson.id !== undefined && !current.some((m) => m.track.id === lesson?.id)) {
+        lesson.id = undefined
+        lesson.peak = undefined
+        lesson.previous.clear()
+      }
+      lesson.start ??= time
+      message = 'Hover comfortably for a moment.'
+      if (time - lesson.start > 12) {
+        lesson = undefined
+        message = 'No clear tap. Using the previous setting.'
+        messageUntil = time + 3
+      }
+    }
+    for (const { track, pose } of current) {
+      const {
+        id,
+        hand: { landmarks: p },
+      } = track
+      seen.add(id)
+      let h = hands.get(id)
+      // The upstream tracker may replace the ID after one missed frame at
+      // laptop frame rates. Never transfer a pose between ambiguous hands.
+      if (!h) {
+        const near = (a: Pose, b: Pose) =>
+          a.side === b.side && Math.hypot(a.x - b.x, a.y - b.y) < 0.07
+        const matches = [...hands].filter(
+          ([other, old]) =>
+            time - old.last.time <= gap &&
+            !current.some((v) => v.track.id === other) &&
+            near(old.last, pose),
+        )
+        if (
+          matches.length === 1 &&
+          current.filter((v) => near(matches[0][1].last, v.pose)).length === 1
+        ) {
+          h = matches[0][1]
+          hands.delete(matches[0][0])
+          hands.set(id, h)
+        }
+      }
+      // The hand selects a five-key register. Fingers never need to hit
+      // a screen rectangle or sort themselves by x while playing.
+      const target = clamp(mid + (pose.x - 0.5) * lines.length, 2, lines.length - 3)
+      if (
+        !h ||
+        time - h.last.time > gap ||
+        Math.hypot(h.last.x - pose.x, h.last.y - pose.y) > 0.24 ||
+        h.last.dx * pose.dx + h.last.dy * pose.dy < 0.73 ||
+        Math.abs(Math.log(pose.scale / h.last.scale)) > 0.35
+      ) {
+        h = {
+          first: pose,
+          last: pose,
+          previous: p,
+          direction: pose.dx >= 0 ? 1 : -1,
+          center: Math.round(target),
+          fingers: new Map(),
+        }
+        hands.set(id, h)
+      }
+      shiftOrigin(h, p, pose)
+      const dt = time - h.last.time
+      if (Math.abs(target - h.center) > 0.73) h.center = Math.round(target)
+      h.last = pose
+      const inputs = TIPS.map((point, index) =>
+        readFinger(h, p, pose, point, index, profile, effort),
+      )
+      const ready = inputs.filter((v) => v !== undefined)
+      // Common displacement of most fingers usually means palm tilt.
+      // Preserve individual strokes and chords of up to three per hand.
+      const descending = ready.filter((v) => v.amount > v.threshold * 0.62)
+      const common =
+        descending.length >= Math.min(4, Math.max(3, ready.length))
+          ? median(descending.map((v) => v.amount))
+          : 0
+      for (const [index, v] of inputs.entries()) {
+        if (!v) continue
+        const { f, s, raw, point, key, threshold } = v
+        const note = lines[key].resolvedNote!
+        if (lesson && point === 8) learn(v, id, time)
+        const down = f.note !== undefined
+        const amount = v.amount - common
+        const neighbour = Math.max(
+          0,
+          inputs[index - 1]?.amount ?? 0,
+          inputs[index + 1]?.amount ?? 0,
+        )
+        const lifted = amount < threshold * 0.43 || (!down && v.relative < threshold * 0.15)
+        if (learning || lifted) {
+          f.note = undefined
+          f.pending = false
+          if (!learning) {
+            f.neutral = time
+            const rate = clamp(dt * 3, 0.04, 0.45)
+            const speed = down || common ? 1 : v.amount < -threshold ? 0.06 : rate
+            follow(f.origin!.tip, raw.tip, speed)
+            follow(f.origin!.joint, raw.joint, speed)
+            follow(f.rest!.tip, s.tip, rate)
+            follow(f.rest!.joint, s.joint, rate)
+          }
+        } else if (!down) {
+          // Thumb displacement is especially noisy during whole-hand changes.
+          const fresh = f.neutral !== undefined && time - f.neutral <= 0.37
+          const consistent =
+            v.support > threshold * (point === 4 ? 0.38 : 0.23) &&
+            v.support < amount * 1.6 &&
+            v.relative >= threshold * 0.2 &&
+            v.cameraTip >= threshold * 0.8
+          const intentional = amount >= neighbour * 0.48 || amount >= threshold * 1.9
+          if (fresh && amount >= threshold && amount < 0.65 && consistent && intentional) {
+            if (
+              f.pending ||
+              (amount >= threshold * (point === 4 ? 2 : 1.4) && v.support > threshold * 0.42)
+            )
+              f.note = note
+            f.pending = true
+          } else {
+            f.pending = false
+            if (!fresh) {
+              follow(f.origin!.tip, raw.tip, 0.35)
+              follow(f.origin!.joint, raw.joint, 0.35)
+              follow(f.rest!.tip, s.tip, 0.35)
+              follow(f.rest!.joint, s.joint, 0.35)
+            }
+          }
+        }
+        if (f.note !== undefined) {
+          const from = lines.findIndex((l) => l.resolvedNote === f.note)
+          const crossed: number[] = []
+          if (from >= 0 && from !== key) {
+            const dir = Math.sign(key - from)
+            for (let j = from + dir; j !== key; j += dir) crossed.push(lines[j].resolvedNote!)
+          }
+          f.note = note
+          desired.set(note, crossed)
+        }
+        view.push({
+          handId: id,
+          point,
+          note,
+          amount: clamp(amount / threshold, 0, 1),
+          state: f.note !== undefined ? 'down' : 'ready',
+        })
+      }
+      for (const [point, f] of h.fingers) {
+        if (f.last === time) continue
+        f.pending = false
+        f.neutral = undefined
+        if (time - f.last > 0.15) h.fingers.delete(point)
+        else if (f.note !== undefined) desired.set(f.note, [])
+      }
+    }
+    for (const [id, h] of hands) {
+      if (seen.has(id)) continue
+      if (time - h.last.time > 0.15) hands.delete(id)
+      else
+        for (const f of h.fingers.values()) {
+          f.pending = false
+          f.neutral = undefined
+          if (f.note !== undefined) desired.set(f.note, [])
+        }
+    }
+    for (const [note, id] of voices)
+      if (!desired.has(note)) {
+        events.emitOff({ time, id })
+        voices.delete(note)
+      }
+    for (const [note, via] of desired)
+      if (!voices.has(note)) {
+        const id = events.id()
+        voices.set(note, id)
+        events.emitNote(
+          { time, id, note, instrument: 'keys', source: 'gesture', velocity: 0.75 },
+          via.filter((n) => !desired.has(n)),
+        )
+      }
+    return { view, learning: !!lesson, message, custom: profile !== normal }
+  }
+  return {
+    push,
+    reset,
+    teach,
+    standard(time: number) {
+      reset(time)
+      profile = normal
+    },
+  }
+}

@@ -1,3 +1,5 @@
+import { airKeys } from './air'
+import { airPanel } from './airPanel'
 import { palmKeys, type Aim } from './palm'
 import { contactKeys } from './contact'
 import { flatCamera, flatTaps } from './flat'
@@ -104,11 +106,15 @@ let playable: ReturnType<typeof createPlayable> | undefined
 let taps: ReturnType<typeof flatTaps> | undefined
 let contact: ReturnType<typeof contactKeys> | undefined
 const curl = get<HTMLInputElement>('curl')
+const isAir = () => instrument === 'keys' && posture.value === 'air'
+let air: ReturnType<typeof airKeys> | undefined
+const panel = airPanel(get, buttons, () => audioNow(), nameOf)
 const isPalm = () => instrument === 'keys' && posture.value === 'palm'
 let palm: ReturnType<typeof palmKeys> | undefined
 const isRest = () => instrument === 'keys' && posture.value === 'desk'
 const isFlat = () => instrument === 'keys' && posture.value === 'flat'
 function clearTaps() {
+  panel.reset()
   palm?.reset(audioNow())
   get('ready').textContent = '—'
   contact?.reset(audioNow())
@@ -145,7 +151,14 @@ function renderQuick() {
   const active = !!check
   advanced.hidden = active
   get('tips-label').hidden =
-    active || instrument !== 'keys' || !settings.tabletop || isFlat() || isRest() || isPalm()
+    active ||
+    instrument !== 'keys' ||
+    !settings.tabletop ||
+    isFlat() ||
+    isRest() ||
+    isPalm() ||
+    isAir()
+  panel.lock(active || trial.disabled)
   posture.hidden = active || instrument !== 'keys'
   fit.hidden = active || instrument !== 'keys'
   if (active || instrument !== 'keys') feedback.hidden = true
@@ -261,6 +274,7 @@ function renderTrial(note?: string) {
       : measuring
         ? 'Advanced tools · Fitting'
         : 'Advanced tools'
+  panel.lock(trial.disabled || pending || running || !!check)
   tipsOnly.disabled = pending || running
   posture.disabled = pending || running || !!measuring
   target.disabled = pending || running
@@ -801,6 +815,14 @@ function applyInstrument(selected: LabInstrumentId) {
     get('extra').textContent =
       'Mint rings mark your targets. Hold a curl to sustain, or move your whole hand sideways to slide.'
   }
+  if (isAir()) {
+    hint = 'Hover comfortably. Dip a finger to play its label. Let it rise to stop.'
+    get('extra').textContent =
+      'Move your whole hand sideways to shift the notes. If a tap barely registers, choose Learn my tap and demonstrate one slow index tap.'
+  }
+  get('air-tools').hidden = !isAir()
+  keys.classList.toggle('air', isAir())
+  fit.textContent = isAir() ? 'Recenter' : 'Fit to hands'
   get('curl-tools').hidden = !isPalm()
   get('travel-label').hidden = travel.hidden = isPalm()
   cancelQuick()
@@ -808,7 +830,7 @@ function applyInstrument(selected: LabInstrumentId) {
   get('rates').hidden = true
   get('sound-label').hidden = sound.hidden = selected !== 'keys'
   keys.hidden = selected !== 'keys'
-  calibration.hidden = selected !== 'keys'
+  calibration.hidden = selected !== 'keys' || isAir()
   sound.disabled = selected !== 'keys'
   fit.disabled = !engine || selected !== 'keys'
   populateTargets()
@@ -839,7 +861,7 @@ function applyInstrument(selected: LabInstrumentId) {
   if (engine)
     status.textContent =
       selected === 'keys'
-        ? isPalm()
+        ? isPalm() || isAir()
           ? hint
           : settings.tabletop
             ? 'Tap down toward the desk. Lift to release.'
@@ -871,6 +893,7 @@ tipsOnly.onchange = () => {
 posture.onchange = () => {
   horizontal.value = '50'
   settings.tabletop = posture.value !== 'upright'
+  if (isAir()) widthControl.value = '100'
   if (isFlat() || isRest() || isPalm()) {
     keyHeight.value = '42'
     height.value = '79'
@@ -879,6 +902,10 @@ posture.onchange = () => {
   travel.value = settings.tabletop ? '18' : travel.defaultValue
   calibrate()
   applyInstrument('keys')
+  if (isAir()) {
+    feedback.hidden = true
+    return
+  }
   if (settings.tabletop && engine && !trial.disabled) beginFit()
   else {
     feedback.hidden = false
@@ -914,6 +941,10 @@ function beginFit() {
   cancelQuick()
   tapTrial.interrupt('fit started', audioNow())
   resetGestures()
+  if (isAir()) {
+    feedback.hidden = true
+    return
+  }
   measuring = isPalm()
     ? measurePalm(originalKeys)
     : measureRest(
@@ -1116,6 +1147,8 @@ function stop(reason = 'camera stopped') {
   playable = undefined
   engine?.stop()
   clearTaps()
+  air = undefined
+  panel.configure(undefined)
   palm = undefined
   contact = undefined
   taps = undefined
@@ -1284,6 +1317,8 @@ button.onclick = async () => {
       emitLog: () => {},
       onKeysFrame: drawKeys,
     }
+    air = airKeys(callbacks)
+    panel.configure(air)
     palm = palmKeys(callbacks)
     contact = contactKeys(callbacks)
     taps = flatTaps(callbacks)
@@ -1353,6 +1388,7 @@ button.onclick = async () => {
             : 'Restart tracking on CPU'
         quick.disabled = trial.disabled = false
         fit.disabled = instrument !== 'keys'
+        panel.lock(false)
         status.textContent = 'Resuming hand tracking…'
       },
       failed(message) {
@@ -1396,7 +1432,14 @@ button.onclick = async () => {
         }
         renderTracking(trackingReadout.push(frame, tracks))
         if (!measuring) {
-          if (isPalm()) {
+          if (isAir()) {
+            const result = air!.push(frame.time, tracks, keysLayout, panel.effort())
+            panel.draw(g, trackedFrame, result)
+            observeTrial(
+              trackedFrame,
+              result.view.some((v) => v.state === 'down'),
+            )
+          } else if (isPalm()) {
             const view = palm!.push(
               frame.time,
               tracks,
@@ -1427,7 +1470,7 @@ button.onclick = async () => {
           }
           if (performance.now() - lastSeen > 3000)
             status.textContent =
-              isRest() || isPalm()
+              isRest() || isPalm() || isAir()
                 ? 'Tracking lost. Show your knuckles and fingertips, then rest again.'
                 : 'No hands detected. Show an open palm in good light. If it is already visible, restart tracking.'
           return
@@ -1471,7 +1514,9 @@ button.onclick = async () => {
         )
         const rates = get('rates')
         rates.hidden =
-          !(isFlat() || isRest() || isPalm()) || !!measuring || (isFlat() && !motionCount)
+          !(isFlat() || isRest() || isPalm() || isAir()) ||
+          !!measuring ||
+          (isFlat() && !motionCount)
         if (!rates.hidden)
           rates.textContent =
             'Video ' +
@@ -1492,9 +1537,11 @@ button.onclick = async () => {
           slow.textContent =
             incoming > 0 && incoming <= Math.round(stats.fps) + 2
               ? 'Video is arriving slowly. Try more light on your hands and check the video FPS again.'
-              : isPalm()
-                ? 'Tracking is slow. Keep each curl visible until the key turns amber.'
-                : 'Fast taps may be missed. Lift until the key turns mint.'
+              : isAir()
+                ? 'Tracking is slow. Hold a dip for a moment.'
+                : isPalm()
+                  ? 'Tracking is slow. Keep each curl visible until the key turns amber.'
+                  : 'Fast taps may be missed. Lift until the key turns mint.'
         else if (!slow.hidden)
           slow.textContent =
             'Tracking at ' +
@@ -1587,6 +1634,7 @@ function restoreAfterReload() {
     if (!Array.from(instrumentPicker.options).some((o) => o.value === selected)) return
     keyHeight.value = savedHeight ?? keyHeight.defaultValue
     settings.tabletop =
+      savedPosture === 'air' ||
       savedPosture === 'palm' ||
       savedPosture === 'desk' ||
       savedPosture === 'flat' ||
@@ -1611,7 +1659,11 @@ function restoreAfterReload() {
     /* optional UI state, never required to play */
   }
 }
-if (new URLSearchParams(location.search).get('piano') === '1') {
+if (new URLSearchParams(location.search).get('hover') === '1') {
+  sound.value = 'piano'
+  posture.value = 'air'
+  posture.dispatchEvent(new Event('change'))
+} else if (new URLSearchParams(location.search).get('piano') === '1') {
   posture.value = 'palm'
   posture.dispatchEvent(new Event('change'))
 }

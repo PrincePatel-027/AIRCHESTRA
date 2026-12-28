@@ -336,3 +336,27 @@ details {
 #keys.flat button:not(.pressed, .raised, .next) {
   background: linear-gradient(#e7f7f031 60%, #e7f7f0e0);
 }
+
+/* In hover mode the keys are a range indicator. They have no hit band. */
+#keys.air {
+  top: 2% !important;
+  height: 12% !important;
+}
+#keys.air button {
+  border-radius: 7px;
+  border: 2px solid #12251e;
+}
+#keys.air button:not(.pressed, .raised, .next) {
+  color: #bbd7d0;
+  background: #101f1ed9;
+}
+#keys.air button.raised:not(.pressed) {
+  background: #aff9dc;
+}
+#air-tools .tools {
+  gap: 6px;
+  margin: 0 0 14px;
+}
+#air-tools button {
+  padding: 7px 10px;
+}

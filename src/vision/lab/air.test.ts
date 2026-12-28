@@ -1,0 +1,231 @@
+import { expect, it } from 'vitest'
+import { CAMERA_HEIGHT, CAMERA_WIDTH } from '../../contracts/constants'
+import { TIPS } from '../gestures/keys'
+import type { TrackedHand } from '../hands'
+import { resolveInstrumentLayout } from '../layouts'
+import { airKeys } from './air'
+
+const aspect = CAMERA_WIDTH / CAMERA_HEIGHT
+const layout = resolveInstrumentLayout('keys', 'C', 'major', false)
+const note = (i: number) => layout.lines[i].resolvedNote
+type Pose = {
+  id?: number
+  side?: number
+  x?: number
+  y?: number
+  angle?: number
+  size?: number
+  dip?: Record<number, number>
+  depth?: number
+}
+function hand({
+  id = 1,
+  side = 1,
+  x = 0.5,
+  y = 0.42,
+  angle = 0.4,
+  size = 1,
+  dip = {},
+  depth = 0,
+}: Pose = {}): TrackedHand {
+  // Uneven heights, relaxed slightly bent fingers, not lined up over a strip.
+  const point = (u: number, v: number) => ({
+    x: x + ((u * Math.cos(angle) - v * Math.sin(angle)) * size) / aspect,
+    y: y + (u * Math.sin(angle) + v * Math.cos(angle)) * size,
+    z: 0,
+  })
+  const landmarks = [point(0, -0.125)]
+  TIPS.forEach((tip, i) => {
+    const a = (i - 2.5) * 0.055 * side
+    const length = [0.07, 0.17, 0.205, 0.185, 0.132][i]
+    for (const t of [0, 0.4, 0.73, 1]) {
+      const p = point(a + (i - 2) * 0.008 * t, length * t + (i === 0 ? -0.035 : 0))
+      p.y += (dip[tip] ?? 0) * t
+      p.z = depth * t * (tip === 8 ? 1 : 0)
+      landmarks.push(p)
+    }
+  })
+  return { id, hand: { landmarks, score: 0.98, handedness: side > 0 ? 'Right' : 'Left' } }
+}
+function setup(effort = 0.82, hz = 9) {
+  const notes: number[] = [],
+    offs: string[] = [],
+    sweeps: number[][] = []
+  const driver = airKeys({
+    id: () => String(notes.length + 1),
+    emitNote: (e, via) => {
+      notes.push(e.note)
+      sweeps.push([...(via ?? [])])
+    },
+    emitOff: (e) => offs.push(e.id),
+  })
+  let frame = 0
+  const push = (...hands: TrackedHand[]) => driver.push(frame++ / hz, hands, layout, effort)
+  function hover(...hands: TrackedHand[]) {
+    for (let i = 0; i < 7; i++) push(...hands)
+    return push(...hands)
+  }
+  return { notes, offs, sweeps, push, hover, driver }
+}
+
+it('labels five distinct notes per hand at opposite slants and heights', () => {
+  const s = setup()
+  const { view } = s.hover(
+    hand({ x: 0.29, y: 0.23, angle: 0.85 }),
+    hand({ id: 2, side: -1, x: 0.71, y: 0.71, angle: -0.65 }),
+  )
+  expect(view.map((v) => v.note)).toEqual([2, 3, 4, 5, 6, 12, 11, 10, 9, 8].map(note))
+  expect(s.notes).toEqual([])
+})
+
+it('stays silent when the whole hand translates, rotates or changes scale', () => {
+  const s = setup()
+  s.hover(hand())
+  for (let i = 0; i < 100; i++) {
+    const t = i / 8
+    s.push(
+      hand({
+        x: 0.5 + 0.21 * Math.sin(t),
+        y: 0.42 + 0.11 * Math.sin(t),
+        angle: 0.4 + 0.5 * Math.sin(t),
+        size: 1 + 0.18 * Math.cos(t),
+      }),
+    )
+  }
+  expect(s.notes).toEqual([])
+})
+
+it('ignores a knuckle jump under still fingertips and an unsupported tip spike', () => {
+  const s = setup()
+  s.hover(hand())
+  for (let i = 0; i < 24; i++) {
+    const h = hand()
+    for (const k of [5, 9, 13, 17]) h.hand.landmarks[k].y -= 0.032 * Math.sin(i)
+    s.push(h)
+  }
+  s.hover(hand())
+  const h = hand()
+  h.hand.landmarks[8].y += 0.025
+  s.push(h)
+  s.push(h)
+  s.push(hand())
+  expect(s.notes).toEqual([])
+})
+
+it('plays a small dip without curling and releases after a ten second hold', () => {
+  const s = setup()
+  s.hover(hand())
+  for (let i = 0; i < 100; i++) s.push(hand({ dip: { 8: 0.016, 12: 0.005 } }))
+  expect(s.notes).toEqual([note(6)])
+  expect(s.offs).toEqual([])
+  s.push(hand())
+  expect(s.offs).toEqual(['1'])
+})
+
+it('can repeat six-pixel dips on every finger at 9 Hz', () => {
+  const s = setup()
+  s.hover(hand())
+  for (const tip of TIPS) {
+    for (let j = 0; j < 2; j++) s.push(hand({ dip: { [tip]: 6 / CAMERA_HEIGHT } }))
+    s.push(hand())
+  }
+  expect(s.notes).toEqual([5, 6, 7, 8, 9].map(note))
+  expect(s.offs).toHaveLength(5)
+})
+
+it('permits a two-hand chord and independent releases even if the track order changes', () => {
+  const s = setup()
+  const left = { x: 0.3, id: 1 },
+    right = { x: 0.7, id: 2, side: -1 }
+  s.hover(hand(left), hand(right))
+  s.push(
+    hand({ ...right, dip: { 8: 0.018 } }),
+    hand({ ...left, dip: { 8: 0.019, 12: 0.019, 16: 0.019 } }),
+  )
+  expect(s.notes).toEqual([11, 3, 4, 5].map(note))
+  s.push(hand({ ...left, dip: { 12: 0.019 } }), hand(right))
+  expect(s.offs).toHaveLength(3)
+  s.push(hand(left), hand(right))
+  expect(s.offs).toHaveLength(4)
+})
+
+it('moves the five notes sideways without pointing, reaching every key, and sweeps when held', () => {
+  const s = setup()
+  const notes = new Set<number>()
+  for (let key = 2; key <= 12; key++) {
+    const x = 0.5 + (key - 7) / 15
+    const view = s.hover(hand({ x })).view
+    view.forEach((v) => notes.add(v.note))
+  }
+  expect([...notes]).toEqual(layout.lines.map((l) => l.resolvedNote))
+  expect(s.notes).toEqual([])
+  const dip = { 12: 0.018 }
+  s.push(hand({ x: 0.5 + 5 / 15, dip }))
+  s.push(hand({ x: 0.5 + 2 / 15, dip }))
+  expect(s.notes).toEqual([note(12), note(9)])
+  expect(s.sweeps[1]).toEqual([note(11), note(10)])
+})
+
+it('retains four fingers with a clipped thumb, bridges one lost frame then releases on loss', () => {
+  const s = setup()
+  const h = hand()
+  h.hand.landmarks[4].x = 1.1
+  expect(s.hover(h).view).toHaveLength(4)
+  const dip = { 12: 0.018 }
+  s.push(hand({ dip }))
+  s.push()
+  s.push(hand({ id: 5, dip }))
+  expect(s.notes).toEqual([note(7)])
+  expect(s.offs).toHaveLength(0)
+  s.push()
+  s.push()
+  s.hover(hand({ id: 7, dip }))
+  expect(s.notes).toHaveLength(1)
+  expect(s.offs).toHaveLength(1)
+})
+
+it('learns a depth-dominant tap without sounding the demonstration and can restore the default', () => {
+  const s = setup()
+  s.driver.teach(0)
+  s.hover(hand())
+  const press = () => hand({ depth: 0.016 })
+  s.push(press())
+  s.push(press())
+  expect(s.push(hand())).toMatchObject({ learning: false, custom: true })
+  expect(s.notes).toEqual([])
+  s.push(hand())
+  s.push(press())
+  expect(s.notes).toEqual([note(6)])
+  s.driver.standard(2)
+  expect(s.offs).toHaveLength(1)
+  s.hover(hand())
+  s.push(press())
+  expect(s.notes).toHaveLength(1)
+})
+
+it('does not learn from an isolated spike or combine samples across hands', () => {
+  const s = setup()
+  s.driver.teach(0)
+  const other = { id: 2, x: 0.7 }
+  s.hover(hand(), hand(other))
+  s.push(hand({ depth: 0.02 }), hand({ ...other, depth: 0.02 }))
+  expect(s.push(hand(), hand(other))).toMatchObject({ learning: true, custom: false })
+  for (let i = 0; i < 105; i++) s.push(hand())
+  expect(s.push(hand())).toMatchObject({ learning: false, custom: false })
+  expect(s.notes).toEqual([])
+})
+
+it('keeps the release point attached to the hand when the wrist changes height', () => {
+  const s = setup()
+  s.hover(hand())
+  const dip = { 8: 0.02 }
+  s.push(hand({ dip }))
+  s.push(hand({ dip, y: 0.52 }))
+  s.push(hand({ dip, y: 0.52 }))
+  expect(s.offs).toEqual([])
+  s.push(hand({ y: 0.52 }))
+  expect(s.offs).toEqual(['1'])
+  s.push(hand({ y: 0.35 }))
+  s.push(hand({ y: 0.35, dip }))
+  expect(s.notes).toEqual([note(6), note(6)])
+})

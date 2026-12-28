@@ -31,8 +31,9 @@
             </select>
             <select id="posture" aria-label="Piano playing position">
               <option value="upright">Upright</option>
-              <option value="palm">Tabletop · curl</option>
+              <option value="air">Air piano · hover</option>
               <optgroup label="Earlier experiments">
+                <option value="palm">Tabletop · curl</option>
                 <option value="flat">Flat taps · beta</option>
                 <option value="desk">Tabletop · rest</option>
                 <option value="hover">Tabletop · hover</option>
@@ -76,6 +77,15 @@
           <button id="restart-tracking" hidden>Restart tracking on CPU</button>
           <div class="row"><span>Hands</span><b id="hands">0 / 2</b></div>
           <div class="row"><span>Playing</span><b id="notes">—</b></div>
+          <div id="air-tools" hidden>
+            <div class="row"><span>Fingers ready</span><b id="air-count">—</b></div>
+            <label for="effort">Tap distance <output id="effort-name">Light</output></label>
+            <input type="range" id="effort" min="1" max="5" value="2" />
+            <div class="tools">
+              <button id="learn-tap" disabled>Learn my tap</button>
+              <button id="standard-tap" hidden>Use default</button>
+            </div>
+          </div>
           <div id="curl-tools" hidden>
             <div class="row"><span>Fingers ready</span><b id="ready">—</b></div>
             <label for="curl">Bend needed <output id="curl-level">Medium</output></label>
