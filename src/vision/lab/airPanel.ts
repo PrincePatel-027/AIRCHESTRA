@@ -19,7 +19,11 @@ export function airPanel(
   let engine: Air | undefined
   let teaching = false
   const capture = get<HTMLButtonElement>('motion-take')
-  const motion = motionTake(capture, video, reset)
+  const distance = () => [0.58, 0.82, 1, 1.32, 1.7][Number(effort.value) - 1]
+  const motion = motionTake(capture, video, reset, () => ({
+    effort: distance(),
+    profile: engine?.tapProfile(),
+  }))
   function level() {
     get('effort-name').textContent = ['Feather', 'Light', 'Medium', 'Firm', 'Deep'][
       Number(effort.value) - 1
@@ -54,6 +58,7 @@ export function airPanel(
   return {
     reset,
     record: motion.record,
+    logNote: motion.logNote,
     showMotion(air: boolean) {
       get('motion-tools').hidden = !air || !motion.enabled
     },
@@ -65,7 +70,7 @@ export function airPanel(
     lock(busy: boolean) {
       capture.disabled = learn.disabled = standard.disabled = effort.disabled = busy || !engine
     },
-    effort: () => [0.58, 0.82, 1, 1.32, 1.7][Number(effort.value) - 1],
+    effort: distance,
     draw(g: CanvasRenderingContext2D, frame: VisionFrame, result: ReturnType<Air['push']>) {
       const { view, learning, message, custom } = result
       const tracks = frame.tracks ?? []

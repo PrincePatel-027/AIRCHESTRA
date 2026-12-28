@@ -403,6 +403,7 @@ reportButton.onclick = () => {
 const save = get<HTMLButtonElement>('save')
 const log: string[] = []
 function logEvent(event: 'on' | 'off', id: string, time: number, note: number | undefined) {
+  if (isAir()) panel.logNote(event, id, time, note)
   log.push([time.toFixed(6), event, id, note, settings.center, settings.travel].join(','))
   save.disabled = false
 }

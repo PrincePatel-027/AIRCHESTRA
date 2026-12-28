@@ -473,3 +473,84 @@ it('reports an undersized second hand without disabling the other one', () => {
   expect(s.notes).toEqual([note(3)])
   expect(s.push(hand({ x: 0.3 })).message).toBe('')
 })
+
+it('keeps the chord mapped through a single dropout and a wrong handedness label', () => {
+  const s = setup(0.82, 8)
+  const other = hand({ x: 0.8, side: -1, id: 2 })
+  const place = { x: 0.18, size: 0.65, angle: 0.1 }
+  const chord = { 8: 0.023, 12: 0.024 }
+  s.hover(hand(place), other)
+  s.push(hand({ ...place, dip: chord }), other)
+  s.push(other)
+  const recovered = hand({ ...place, id: 3, x: 0.19, angle: 0.16, dip: chord })
+  recovered.hand.handedness = 'Left'
+  const result = s.push(other, recovered)
+  expect(result.view).toHaveLength(10)
+  expect(result.view.filter((v) => v.state === 'down').map((v) => v.handId)).toEqual([3, 3])
+  expect(s.offs).toEqual([])
+  expect(s.notes).toEqual([note(1), note(2)])
+  s.push(other, hand({ ...place, id: 3 }))
+  expect(s.offs).toHaveLength(2)
+})
+
+it('does not hand a chord to an ambiguous or opposite palm after tracking loss', () => {
+  for (const ambiguous of [true, false]) {
+    const s = setup(0.82, 12)
+    s.hover(hand())
+    s.push(hand({ dip: { 8: 0.02, 12: 0.02 } }))
+    s.push()
+    const next = ambiguous
+      ? [hand({ id: 2, x: 0.48 }), hand({ id: 3, x: 0.52, side: -1 })]
+      : [hand({ id: 2, side: -1 })]
+    const { view } = s.push(...next)
+    expect(view).toEqual([])
+    expect(s.offs).toHaveLength(2)
+    expect(s.notes).toHaveLength(2)
+  }
+})
+
+it('allows four fingers to land together on a stable hand just as they can in sequence', () => {
+  const s = setup(0.82, 12)
+  s.hover(tilt(1))
+  const chord = tilt(1)
+  for (const k of [8, 12, 16, 20]) {
+    chord.hand.landmarks[k].y += 0.025
+    chord.hand.landmarks[k - 1].y += 0.017
+  }
+  s.push(chord)
+  s.push(chord)
+  expect(s.notes).toEqual([1, 2, 3, 4].map(note))
+  s.push(tilt(1, 0.025))
+  expect(s.offs).toHaveLength(3)
+  s.push(tilt(1))
+  expect(s.offs).toHaveLength(4)
+})
+
+it('keeps broad downward motion quiet when the wrist follows the four fingers', () => {
+  const s = setup(0.82, 12)
+  s.hover(hand())
+  s.hover(hand({ y: 0.455, dip: { 8: 0.022, 12: 0.022, 16: 0.022, 20: 0.022 } }))
+  s.hover(hand())
+  expect(s.notes).toEqual([])
+})
+
+it('briefly flags a lost second hand without disrupting single-hand playing', () => {
+  const s = setup(0.82, 12)
+  const first = hand({ x: 0.3 })
+  expect(s.hover(first).message).toBe('')
+  s.hover(first, hand({ x: 0.75, side: -1, id: 2 }))
+  expect(s.push(first).message).toBe('')
+  const one = s.hover(first)
+  expect(one.view).toHaveLength(5)
+  expect(one.message).toContain('Only one hand tracked')
+  for (let i = 0; i < 40; i++) s.push(first)
+  expect(s.push(first).message).toBe('')
+})
+
+it('does not turn a single-frame four-tip dip while settling into a chord', () => {
+  const s = setup(0.82, 12)
+  s.hover(hand())
+  s.push(hand({ dip: { 8: 0.026, 12: 0.026, 16: 0.026, 20: 0.026 } }))
+  s.hover(hand())
+  expect(s.notes).toEqual([])
+})
