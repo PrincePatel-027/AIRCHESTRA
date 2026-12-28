@@ -1,16 +1,22 @@
 import { CAMERA_HEIGHT, CAMERA_WIDTH, FALLBACK_FPS } from '../../contracts/constants'
 import type { VisionLandmarker } from '../tracker'
 
-export async function openCamera(devices: MediaDevices, active: () => boolean) {
+export async function openCamera(devices: MediaDevices, active: () => boolean, deviceId = '') {
+  const source = deviceId ? { deviceId: { exact: deviceId } } : {}
   try {
     return await devices.getUserMedia({
-      video: { width: CAMERA_WIDTH, height: CAMERA_HEIGHT, frameRate: { ideal: FALLBACK_FPS } },
+      video: {
+        ...source,
+        width: CAMERA_WIDTH,
+        height: CAMERA_HEIGHT,
+        frameRate: { ideal: FALLBACK_FPS },
+      },
       audio: false,
     })
   } catch (error) {
     if (!active() || !(error instanceof DOMException) || error.name !== 'OverconstrainedError')
       throw error
-    return devices.getUserMedia({ video: true, audio: false })
+    return devices.getUserMedia({ video: deviceId ? source : true, audio: false })
   }
 }
 
