@@ -1,6 +1,6 @@
 import type { airKeys } from './air'
 import type { VisionFrame } from '../hands'
-import { drawHands } from './overlay'
+import { drawSkeletons } from './overlay'
 
 type Air = ReturnType<typeof airKeys>
 export function airPanel(
@@ -59,7 +59,10 @@ export function airPanel(
     draw(g: CanvasRenderingContext2D, frame: VisionFrame, result: ReturnType<Air['push']>) {
       const { view, learning, message, custom } = result
       const tracks = frame.tracks ?? []
-      drawHands(g, tracks, view)
+      // Wrist text covers the key names when the palms face down.
+      const { width, height } = g.canvas
+      g.clearRect(0, 0, width, height)
+      drawSkeletons(g, tracks, view, { identity: false, indexOnly: false })
       if (learning !== teaching) {
         teaching = learning
         learn.textContent = learning ? 'Cancel' : 'Learn my tap'
@@ -74,11 +77,12 @@ export function airPanel(
             ? 'Relax your fingers and wait for the note labels.'
             : learning
               ? 'Learning your tap…'
-              : 'Dip a finger to play its note. Raise it to release.')
+              : view.length < tracks.length * 5
+                ? 'Labeled fingers can play. Let the white dots settle.'
+                : 'Dip a finger to play its note. Raise it to release.')
       if (status.textContent !== prompt) status.textContent = prompt
       const notes = new Set(view.map((v) => v.note))
       for (const [note, key] of buttons) key.classList.toggle('raised', notes.has(note))
-      const { width, height } = g.canvas
       g.save()
       g.textAlign = 'center'
       g.textBaseline = 'middle'
@@ -118,7 +122,7 @@ export function airPanel(
         if (v.amount > 0) {
           g.beginPath()
           g.arc(x, y, 15, -Math.PI / 2, (2 * v.amount - 0.5) * Math.PI)
-          g.strokeStyle = '#ffbe65'
+          g.strokeStyle = color
           g.lineWidth = 4
           g.stroke()
         }

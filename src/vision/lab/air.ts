@@ -10,13 +10,16 @@ type Sample = { tip: Motion; joint: Motion }
 type Pose = ReturnType<typeof basis>
 type Profile = Motion & { travel: number }
 type Finger = {
-  samples: Sample[]
+  samples: (Sample & { height: number })[]
   rest?: Sample
   noise: number
   last: number
   neutral?: number
   origin?: Sample
   pending: boolean
+  peak: number
+  previousTravel: number
+  returning: boolean
   note?: number
 }
 type Hand = {
@@ -65,7 +68,9 @@ function basis({ hand }: TrackedHand, time: number) {
 // orientation. Vertical travel is relative to the knuckle, in palm widths.
 // Depth is optional and only affects sound after a demonstrated tap.
 function sample(p: Point[], tip: number, first: Pose, now: Pose): Sample | undefined {
-  const base = p[tip === 4 ? 5 : tip - 3]
+  // The thumb has its own moving base. Referencing the index knuckle
+  // instead makes an ordinary roll of the wrist sound like a thumb tap.
+  const base = p[tip - 3]
   if (![base, p[tip - 1], p[tip]].every(inFrame)) return
   const sin = first.dy * now.dx - first.dx * now.dy
   const cos = first.dx * now.dx + first.dy * now.dy
@@ -79,17 +84,21 @@ function sample(p: Point[], tip: number, first: Pose, now: Pose): Sample | undef
   return { tip: a, joint: b }
 }
 
-function neutral(f: Finger, s: Sample) {
-  f.samples.push(s)
-  if (f.samples.length < 6) return
+function neutral(f: Finger, s: Sample, height: number, scale: number) {
+  f.samples.push({ ...s, height })
+  if (f.samples.length < 4) return
   const midpoint = (k: keyof Sample) => ({
     y: median(f.samples.map((v) => v[k].y)),
     z: median(f.samples.map((v) => v[k].z)),
   })
   const tip = midpoint('tip'),
     joint = midpoint('joint')
+  // When the palm is nearly edge-on, the knuckles can jitter under a
+  // stationary tip. Allow a quiet camera trace to confirm that resting pose.
   const noise = median(f.samples.map((v) => Math.abs(v.tip.y - tip.y)))
-  if (noise > 0.04 || Math.abs(s.tip.y - tip.y) > 0.065) {
+  const center = median(f.samples.map((v) => v.height))
+  const stableTip = f.samples.every((v) => Math.abs(v.height - center) < scale * 0.035)
+  if (!stableTip && (noise > 0.04 || Math.abs(s.tip.y - tip.y) > 0.065)) {
     f.samples.shift()
     return
   }
@@ -103,6 +112,28 @@ function follow(rest: Motion, value: Motion, rate: number) {
 }
 const normal: Profile = { y: 1, z: 0, travel: 0.068 }
 
+// Turning an upright palm down shortens the projected distance from the
+// wrist to the knuckles AND to several fingertips. A chord moves just the
+// fingers. Measure perpendicular to the knuckle row so slant is irrelevant.
+function turning(h: Hand, p: Point[], pose: Pose) {
+  const reach = (v: Point | Pose, wrist: Point, axis: Pose) =>
+    ((v.y - wrist.y) * axis.dx - (v.x - wrist.x) * aspect * axis.dy) / axis.scale
+  const change = (a: Point | Pose, b: Point | Pose) =>
+    reach(a, p[0], pose) - reach(b, h.previous[0], h.last)
+  const pitch = change(pose, h.last)
+  if (Math.abs(pitch) < 0.05) return false
+  const sign = Math.sign(pitch)
+  return (
+    TIPS.filter(
+      (i) =>
+        inFrame(p[i]) &&
+        inFrame(h.previous[i]) &&
+        change(p[i], h.previous[i]) * sign > 0.1 &&
+        Math.abs(p[i].y - h.previous[i].y) > 0.035 * pose.scale,
+    ).length >= 3
+  )
+}
+
 function shiftOrigin(h: Hand, p: Point[], pose: Pose) {
   // Shift all five camera references when the whole hand rises or falls.
   // Requiring fingertip agreement avoids trusting an isolated palm jump.
@@ -113,9 +144,9 @@ function shiftOrigin(h: Hand, p: Point[], pose: Pose) {
     const dy = median(movement)
     const palmDy = pose.y - h.last.y
     if (
-      Math.abs(dy) > pose.scale * 0.02 &&
+      Math.abs(dy) > pose.scale * 0.01 &&
       palmDy * dy > 0.4 * dy * dy &&
-      movement.filter((m) => Math.abs(m - dy) < pose.scale * 0.04).length >=
+      movement.filter((m) => Math.abs(m - dy) < pose.scale * 0.065).length >=
         Math.min(movement.length, 4)
     ) {
       for (const finger of h.fingers.values())
@@ -142,19 +173,25 @@ function readFinger(
   if (!s) return
   let f = h.fingers.get(point)
   if (!f || time - f.last > gap) {
-    f = { samples: [], noise: 0, last: time, pending: false }
+    f = {
+      samples: [],
+      noise: 0,
+      last: time,
+      pending: false,
+      peak: 0,
+      previousTravel: 0,
+      returning: false,
+    }
     h.fingers.set(point, f)
   }
   f.last = time
   const camera = (v: Point) => ({ y: v.y, z: (v.z ?? 0) * aspect })
   const raw = { tip: camera(p[point]), joint: camera(p[point - 1]) }
   if (!f.rest) {
-    neutral(f, s)
-    if (f.rest) {
-      f.neutral = time
-      f.origin = raw
-    }
-    return
+    neutral(f, s, raw.tip.y, pose.scale)
+    if (!f.rest) return
+    f.neutral = time
+    f.origin = raw
   }
   const delta = diff(s.tip, f.rest.tip),
     joint = diff(s.joint, f.rest.joint)
@@ -304,8 +341,16 @@ export function airKeys(events: Pick<VisionEngineOptions, 'id' | 'emitNote' | 'e
         time - h.last.time > gap ||
         Math.hypot(h.last.x - pose.x, h.last.y - pose.y) > 0.24 ||
         h.last.dx * pose.dx + h.last.dy * pose.dy < 0.73 ||
-        Math.abs(Math.log(pose.scale / h.last.scale)) > 0.35
+        Math.abs(Math.log(pose.scale / h.last.scale)) > 0.35 ||
+        turning(h, p, pose)
       ) {
+        if (lesson) {
+          lesson.previous.delete(id)
+          if (lesson.id === id) {
+            lesson.id = undefined
+            lesson.peak = undefined
+          }
+        }
         h = {
           first: pose,
           last: pose,
@@ -343,9 +388,20 @@ export function airKeys(events: Pick<VisionEngineOptions, 'id' | 'emitNote' | 'e
           inputs[index - 1]?.amount ?? 0,
           inputs[index + 1]?.amount ?? 0,
         )
-        const lifted = amount < threshold * 0.43 || (!down && v.relative < threshold * 0.15)
+        // A hand may settle lower during a note. Confirm a return in hand
+        // coordinates or a substantial rebound from the stroke for two
+        // frames. A normal lift still releases immediately, with no hold timer.
+        const returning =
+          down &&
+          (v.relative < threshold * 0.28 || (amount < f.peak * 0.34 && v.relative < f.peak * 0.45))
+        const lifted =
+          amount < threshold * 0.43 ||
+          (!down && v.relative < threshold * 0.15) ||
+          (returning && f.returning)
+        f.returning = returning
         if (learning || lifted) {
           f.note = undefined
+          f.peak = 0
           f.pending = false
           if (!learning) {
             f.neutral = time
@@ -353,8 +409,8 @@ export function airKeys(events: Pick<VisionEngineOptions, 'id' | 'emitNote' | 'e
             const speed = down || common ? 1 : v.amount < -threshold ? 0.06 : rate
             follow(f.origin!.tip, raw.tip, speed)
             follow(f.origin!.joint, raw.joint, speed)
-            follow(f.rest!.tip, s.tip, rate)
-            follow(f.rest!.joint, s.joint, rate)
+            follow(f.rest!.tip, s.tip, down ? 1 : rate)
+            follow(f.rest!.joint, s.joint, down ? 1 : rate)
           }
         } else if (!down) {
           // Thumb displacement is especially noisy during whole-hand changes.
@@ -362,13 +418,21 @@ export function airKeys(events: Pick<VisionEngineOptions, 'id' | 'emitNote' | 'e
           const consistent =
             v.support > threshold * (point === 4 ? 0.38 : 0.23) &&
             v.support < amount * 1.6 &&
-            v.relative >= threshold * 0.2 &&
+            v.relative >= threshold * 0.9 &&
             v.cameraTip >= threshold * 0.8
           const intentional = amount >= neighbour * 0.48 || amount >= threshold * 1.9
-          if (fresh && amount >= threshold && amount < 0.65 && consistent && intentional) {
+          // Confirm deep strokes and strokes after a pause with a second
+          // observation. After tracking loss require a real neutral frame.
+          const confirm = amount >= 0.65 || !fresh
+          const supported = !confirm || (v.support > amount * 0.22 && v.relative > amount * 0.4)
+          const armed = fresh || (f.neutral !== undefined && amount >= 1.9 * threshold)
+          if (!common && armed && amount >= threshold && supported && consistent && intentional) {
             if (
               f.pending ||
-              (amount >= threshold * (point === 4 ? 2 : 1.4) && v.support > threshold * 0.42)
+              (!confirm &&
+                amount >= threshold * (point === 4 ? 2 : 1.4) &&
+                v.relative >= threshold * 1.35 &&
+                v.support > threshold * 0.42)
             )
               f.note = note
             f.pending = true
@@ -383,6 +447,10 @@ export function airKeys(events: Pick<VisionEngineOptions, 'id' | 'emitNote' | 'e
           }
         }
         if (f.note !== undefined) {
+          // A single exaggerated reading during a hold is not a new peak.
+          const travel = Math.min(amount, v.relative)
+          f.peak = down ? Math.max(f.peak, Math.min(f.previousTravel, travel)) : travel
+          f.previousTravel = travel
           const from = lines.findIndex((l) => l.resolvedNote === f.note)
           const crossed: number[] = []
           if (from >= 0 && from !== key) {
@@ -396,7 +464,7 @@ export function airKeys(events: Pick<VisionEngineOptions, 'id' | 'emitNote' | 'e
           handId: id,
           point,
           note,
-          amount: clamp(amount / threshold, 0, 1),
+          amount: f.note !== undefined ? 1 : clamp(amount / threshold, 0, 0.85),
           state: f.note !== undefined ? 'down' : 'ready',
         })
       }

@@ -111,6 +111,16 @@ export function drawHands(
   const { width: w, height: h } = g.canvas
   g.clearRect(0, 0, w, h)
   if (layout) drawInstrumentZones(g, layout, state, playing, target)
+  drawSkeletons(g, tracks, view, { identity: true, indexOnly: !!state })
+}
+
+export function drawSkeletons(
+  g: CanvasRenderingContext2D,
+  tracks: TrackedHand[],
+  view: FingerView[] | undefined,
+  { identity, indexOnly }: { identity: boolean; indexOnly: boolean },
+) {
+  const { width: w, height: h } = g.canvas
   for (const { id, hand } of tracks) {
     const p = hand.landmarks
     g.strokeStyle = '#0b2e29'
@@ -131,7 +141,7 @@ export function drawHands(
       g.fillStyle =
         finger?.state === 'down'
           ? '#ffbe65'
-          : (!view && (state ? i === 8 : isTip)) || finger?.state === 'ready'
+          : (!view && (indexOnly ? i === 8 : isTip)) || finger?.state === 'ready'
             ? '#80efc0'
             : '#fafafa'
       g.beginPath()
@@ -139,6 +149,7 @@ export function drawHands(
       g.fill()
       g.stroke()
     }
+    if (!identity) continue
     const label = hand.handedness + ' #' + id + ' · ' + Math.round(hand.score * 100) + '% label'
     const x = Math.max(8, Math.min(w - 202, p[0].x * w - 75)),
       y = Math.max(28, Math.min(h - 12, p[0].y * h + 32))
