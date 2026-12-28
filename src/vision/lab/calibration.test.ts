@@ -117,3 +117,37 @@ it('rejects a tabletop pose without visible tap clearance', () => {
   expect(r.center).toBeUndefined()
   expect(r.message).toContain('bottom edge')
 })
+
+it('positions tabletop keys around a distant hand on the left and adjusts tap distance', () => {
+  const read = measureRest(true, true)
+  const h = pose(1, 0.77)
+  TIPS.forEach((tip, i) => {
+    h.hand.landmarks[tip].x = 0.25 + i * 0.025
+    h.hand.landmarks[tip - 3].y = 1.2
+  })
+  for (let i = 0; i < 40; i++) read(i / 20, [h])
+  const result = read(2, [h])
+  expect(result).toMatchObject({ horizontal: 30, center: 78, travel: 12 })
+  const layout = resolveInstrumentLayout('keys', 'C', 'major', false)
+  const { lines } = resizeKeys(
+    layout,
+    fittedWidth(layout, result.span!, result.extent),
+    result.horizontal,
+  )
+  expect((lines[7].x0 + lines[7].x1) / 2).toBeCloseTo(0.3)
+  expect(resizeKeys(layout, 90, 5).lines[0].x0).toBeCloseTo(0)
+  expect(resizeKeys(layout, 90, 95).lines[14].x1).toBeCloseTo(1)
+})
+it('includes both hands even when the smaller hand alone would make keys too narrow', () => {
+  const layout = resolveInstrumentLayout('keys', 'C', 'major', false)
+  const read = measureRest(true)
+  const pair = [pose(1), pose(2)]
+  pair.forEach((h, j) =>
+    TIPS.forEach((t, i) => (h.hand.landmarks[t].x = 0.12 + j * 0.5 + i * 0.025)),
+  )
+  for (let i = 0; i < 40; i++) read(i / 20, pair)
+  const r = read(2, pair)
+  const { lines } = resizeKeys(layout, fittedWidth(layout, r.span!, r.extent), r.horizontal)
+  expect(lines[0].x0).toBeLessThan(0.12)
+  expect(lines[14].x1).toBeGreaterThan(0.72)
+})

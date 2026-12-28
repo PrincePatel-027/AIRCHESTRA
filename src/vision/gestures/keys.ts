@@ -10,6 +10,7 @@ const SWEEP_GRACE = 0.22
 const PRESS_WINDOW = 0.16
 export interface KeySettings {
   tabletop?: boolean
+  tipsOnly?: boolean
   halfHeight?: number
   pianoMotion?: boolean
   center?: number
@@ -19,9 +20,12 @@ interface Sample {
   time: number
   y: number
   relative: number
+  stable?: boolean
   reach: number
 }
 interface Finger {
+  visible?: string
+  pending?: Sample
   last: number
   history: Sample[]
   note?: number
@@ -51,6 +55,23 @@ export interface FingerView {
   state: 'outside' | 'ready' | 'down'
 }
 
+type Points = TrackedHand['hand']['landmarks']
+export function inFrame(p: Points[number]) {
+  return p.x > 0.005 && p.x < 0.995 && p.y > 0.005 && p.y < 0.995
+}
+// Handedness confidence does not indicate whether the knuckles are visible.
+export function croppedHand(points: Points) {
+  return [5, 9, 13, 17].filter((i) => !inFrame(points[i])).length >= 2
+}
+// The median of the other visible fingertips moves with a resting hand.
+// Exclude the playing finger so its own tap cannot shift its reference.
+export function tipReference(points: Points, point: number) {
+  const others = TIPS.filter((i) => i !== point && inFrame(points[i]))
+    .map((i) => points[i].y)
+    .sort((a, b) => a - b)
+  return others.length >= 2 ? others[Math.floor((others.length - 1) / 2)] : undefined
+}
+
 function handCenter(points: TrackedHand['hand']['landmarks']) {
   return {
     x: (points[0].x + points[5].x + points[9].x + points[13].x + points[17].x) / 5,
@@ -78,6 +99,7 @@ export function createKeysGesture(events: KeyCallbacks, settings: KeySettings) {
       const dest = next.id + '/' + tip
       if (fingers.has(dest)) continue
       const points = next.hand.landmarks
+      if (settings.tabletop && (f.visible || settings.tipsOnly || croppedHand(points))) continue
       const palm = handCenter(points)
       const dx = palm.x - f.palmX!
       if (Math.abs(dx) > 0.32 || dx * f.direction < -0.025 || Math.abs(palm.y - f.palmY!) > 0.09)
@@ -133,12 +155,16 @@ export function createKeysGesture(events: KeyCallbacks, settings: KeySettings) {
       for (const { id, hand } of tracks) {
         const points = hand.landmarks
         const { x: palmX, y: palmY } = handCenter(points)
-        const reference = (tip: number) => (settings.tabletop ? points[tip - 3].y : palmY)
+        const partial = !!settings.tabletop && (!!settings.tipsOnly || croppedHand(points))
+        const visible = partial ? TIPS.filter((i) => inFrame(points[i])).join('/') : undefined
+        const reference = (tip: number) =>
+          partial ? tipReference(points, tip) : settings.tabletop ? points[tip - 3].y : palmY
         // Compare neighbouring bends on the same hand before committing any note.
         const bends = TIPS.map((tip) => {
           const f = fingers.get(id + '/' + tip)
-          const dy = points[tip].y - reference(tip)
-          if (!f) return 0
+          const ref = reference(tip)
+          if (ref === undefined || !f || f.visible !== visible) return 0
+          const dy = points[tip].y - ref
           if (f.struck !== undefined && time - f.struck <= 0.12) return f.strength ?? 0
           let peak = 0
           for (const p of f.history)
@@ -149,11 +175,21 @@ export function createKeysGesture(events: KeyCallbacks, settings: KeySettings) {
         for (const [index, point] of TIPS.entries()) {
           const key = id + '/' + point
           const { x, y } = points[point]
-          const relative = y - reference(point)
+          const ref = reference(point)
+          if (
+            ref === undefined ||
+            (settings.tabletop &&
+              (!inFrame(points[point]) || (!partial && !inFrame(points[point - 3]))))
+          ) {
+            fingers.delete(key)
+            view.push({ handId: id, point, state: 'outside' })
+            continue
+          }
+          const relative = y - ref
           // A rigid palm rotation moves tips vertically without shortening the finger.
           const base = points[point - 3]
           const reach = Math.hypot(((x - base.x) * 4) / 3, y - base.y)
-          const sample = { time, y, relative, reach }
+          const sample: Sample = { time, y, relative, reach }
           let line = layout.lines.find((l) => x >= l.x0 && x < l.x1)
           // Extend only the outer edge, never the boundary shared with another key.
           if (motion && point === 20 && !line) {
@@ -166,10 +202,16 @@ export function createKeysGesture(events: KeyCallbacks, settings: KeySettings) {
             !!line &&
             Math.abs(y - center) <=
               (settings.halfHeight ?? BAND_HALF_HEIGHT) + (edgePinky ? 0.025 : 0)
-          const finger: Finger = fingers.get(key) ?? { last: time, history: [] }
+          const previous = fingers.get(key)
+          // Never interpret a reference change or a gap as a finger stroke.
+          const finger: Finger =
+            previous && previous.visible === visible
+              ? previous
+              : { last: time, history: [], visible, settling: partial }
           fingers.set(key, finger)
-          const palmShift = palmX - (finger.palmX ?? palmX)
-          finger.palmX = palmX
+          const lateral = partial ? x : palmX
+          const palmShift = lateral - (finger.palmX ?? lateral)
+          finger.palmX = lateral
           finger.palmY = palmY
           finger.side = hand.handedness
           const gap = time - finger.last
@@ -258,13 +300,16 @@ export function createKeysGesture(events: KeyCallbacks, settings: KeySettings) {
             while (history.length && time - history[0].time > window) history.shift()
             // Crossing into the band or dropping the whole palm establishes a new rest pose.
             const prior = history.at(-1)
+            // A one-frame upward glitch must not become the next rest baseline.
+            if (partial && prior)
+              sample.stable =
+                Math.abs(relative - prior.relative) < threshold * 0.55 &&
+                Math.abs(y - prior.y) < threshold
             if (motion) {
-              if (
-                !inside ||
-                (prior && Math.abs(reference(point) - (prior.y - prior.relative)) > 0.04)
-              )
+              if (!inside || (prior && Math.abs(ref - (prior.y - prior.relative)) > 0.04))
                 finger.settling = true
               if (finger.settling) {
+                finger.pending = undefined
                 // Let the hand finish entering before using the tip as a press baseline.
                 finger.settling = !(
                   inside &&
@@ -280,12 +325,24 @@ export function createKeysGesture(events: KeyCallbacks, settings: KeySettings) {
             let start: Sample | undefined
             for (const p of history) {
               if (
+                (!partial || p.stable) &&
                 relative - p.relative >= threshold &&
                 y - p.y >= threshold * 0.6 &&
                 (!start || p.relative < start.relative)
               )
                 start = p
             }
+            // In a cropped view confirm the press on a second sample. A single
+            // noisy landmark or a hand sliding into frame must remain silent.
+            const pending = finger.pending
+            finger.pending = undefined
+            if (
+              partial &&
+              pending &&
+              relative - pending.relative >= threshold * 0.8 &&
+              y - pending.y >= threshold * 0.6
+            )
+              start = pending
             const bend = start ? relative - start.relative : 0
             const neighbour = Math.max(bends[index - 1] ?? 0, bends[index + 1] ?? 0)
             const coupled = bend < neighbour * 0.48 && bend < threshold * 1.7
@@ -300,15 +357,19 @@ export function createKeysGesture(events: KeyCallbacks, settings: KeySettings) {
             if (motion && start && (coupled || straight)) {
               history.length = 0
             } else if (inside && line?.resolvedNote !== undefined && start && time > start.time) {
-              finger.strength = bend
-              finger.struck = time
-              const note = line.resolvedNote
-              finger.note = note
-              finger.rest = start
-              finger.lifting = false
-              finger.history = []
-              const speed = (relative - start.relative) / (time - start.time)
-              attacks.set(note, Math.min(1, 0.28 + 0.42 * speed))
+              if (partial && start !== pending) {
+                finger.pending = start
+              } else {
+                finger.strength = bend
+                finger.struck = time
+                const note = line.resolvedNote
+                finger.note = note
+                finger.rest = start
+                finger.lifting = false
+                finger.history = []
+                const speed = (relative - start.relative) / (time - start.time)
+                attacks.set(note, Math.min(1, 0.28 + 0.42 * speed))
+              }
             }
           }
           if (finger.note === undefined && (!motion || inside)) finger.history.push(sample)
