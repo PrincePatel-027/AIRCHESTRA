@@ -60,9 +60,24 @@ function basis({ hand }: TrackedHand, time: number) {
     dx: dx / scale,
     dy: dy / scale,
     scale,
+    wrist: p[0],
     side: hand.handedness,
     time,
   }
+}
+
+// Decide ambiguity by location before checking a possibly flipped side label.
+// A replacement ID must match the wrist, palm size and knuckle order too.
+function samePalm(a: Pose, b: Pose) {
+  const radius = Math.min(a.scale, b.scale)
+  const wristDistance = Math.hypot((a.wrist.x - b.wrist.x) * aspect, a.wrist.y - b.wrist.y)
+  const agreement = a.dx * b.dx + a.dy * b.dy
+  const changed = a.side !== b.side
+  return (
+    wristDistance < radius * (changed ? 0.48 : 0.7) &&
+    agreement > (changed ? 0.8 : 0.73) &&
+    Math.abs(Math.log(a.scale / b.scale)) < 0.4
+  )
 }
 
 // Express each fingertip and the joint behind it in the hand's initial
@@ -253,6 +268,7 @@ export function airKeys(events: Pick<VisionEngineOptions, 'id' | 'emitNote' | 'e
   const voices = new Map<number, string>()
   let profile = normal
   let lesson: Lesson | undefined
+  let lastPair = -Infinity
   let message = ''
   let messageUntil = 0
   function reset(time: number) {
@@ -260,6 +276,7 @@ export function airKeys(events: Pick<VisionEngineOptions, 'id' | 'emitNote' | 'e
     hands.clear()
     voices.clear()
     lesson = undefined
+    lastPair = -Infinity
     message = ''
   }
   function teach(time: number) {
@@ -346,8 +363,7 @@ export function airKeys(events: Pick<VisionEngineOptions, 'id' | 'emitNote' | 'e
       // The upstream tracker may replace the ID after one missed frame at
       // laptop frame rates. Never transfer a pose between ambiguous hands.
       if (!h) {
-        const near = (a: Pose, b: Pose) =>
-          a.side === b.side && Math.hypot(a.x - b.x, a.y - b.y) < 0.07
+        const near = (a: Pose, b: Pose) => Math.hypot(a.x - b.x, a.y - b.y) < 0.07
         const matches = [...hands].filter(
           ([other, old]) =>
             time - old.last.time <= gap &&
@@ -356,7 +372,8 @@ export function airKeys(events: Pick<VisionEngineOptions, 'id' | 'emitNote' | 'e
         )
         if (
           matches.length === 1 &&
-          current.filter((v) => near(matches[0][1].last, v.pose)).length === 1
+          current.filter((v) => near(matches[0][1].last, v.pose)).length === 1 &&
+          samePalm(matches[0][1].last, pose)
         ) {
           h = matches[0][1]
           hands.delete(matches[0][0])
@@ -386,6 +403,7 @@ export function airKeys(events: Pick<VisionEngineOptions, 'id' | 'emitNote' | 'e
         hands.set(id, h)
       }
       const tilt = turning(h, p, pose)
+      const wristShift = Math.abs(pose.y - h.last.y - (pose.wrist.y - h.last.wrist.y))
       const moving =
         Math.hypot(pose.x - h.last.x, pose.y - h.last.y) > pose.scale * 0.055 ||
         Math.abs(pose.scale - h.last.scale) > pose.scale * 0.09 ||
@@ -415,7 +433,24 @@ export function airKeys(events: Pick<VisionEngineOptions, 'id' | 'emitNote' | 'e
         return Math.max(up, down)
       }
       const group = together('amount')
-      const reposition = tilt || group >= 4 || (moving && group >= 2) || together('relative') >= 4
+      // Four fingers can land together. Require a quiet fifth finger and
+      // corroborating knuckle-relative strokes on a stationary palm.
+      const chord =
+        !moving &&
+        wristShift < 0.035 * pose.scale &&
+        !h.settling &&
+        ready.length === 5 &&
+        ready.some((v) => Math.abs(v.amount) < v.threshold * 0.5) &&
+        ready.filter(
+          (v) =>
+            v.f.note === undefined &&
+            v.amount >= v.threshold * 1.4 &&
+            v.relative >= v.threshold &&
+            v.support > v.threshold * 0.35 &&
+            v.support < v.amount,
+        ).length === 4
+      const reposition =
+        tilt || (moving && group >= 2) || (!chord && (group >= 4 || together('relative') >= 4))
       const shared = reposition || h.settling
       h.settling = reposition
       if (shared) clearExample(id)
@@ -473,6 +508,7 @@ export function airKeys(events: Pick<VisionEngineOptions, 'id' | 'emitNote' | 'e
             amount >= 0.65 ||
             !fresh ||
             v.assisted ||
+            chord ||
             shared ||
             (pose.scale < 0.12 && amount * pose.scale * CAMERA_HEIGHT < 8)
           const supported = !confirm || (v.support > amount * 0.22 && v.relative > amount * 0.4)
@@ -552,16 +588,21 @@ export function airKeys(events: Pick<VisionEngineOptions, 'id' | 'emitNote' | 'e
           via.filter((n) => !desired.has(n)),
         )
       }
-    const framing =
-      current.length < tracks.length
-        ? 'One hand looks very small or edge-on. Bring it closer or adjust the camera angle.'
-        : ''
+    if (current.length === 2) lastPair = time
+    let framing = ''
+    if (current.length < tracks.length) {
+      framing = 'One hand looks very small or edge-on. Bring it closer or adjust the camera angle.'
+    } else if (!learning && current.length === 1 && time - lastPair > gap && time - lastPair < 3) {
+      framing =
+        'Only one hand tracked. For both hands, bring the other fingertips and knuckles into view.'
+    }
     return { view, learning: !!lesson, message: framing || message, custom: profile !== normal }
   }
   return {
     push,
     reset,
     teach,
+    tapProfile: () => ({ ...profile }),
     standard(time: number) {
       reset(time)
       profile = normal
