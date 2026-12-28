@@ -229,3 +229,134 @@ it('keeps the release point attached to the hand when the wrist changes height',
   s.push(hand({ y: 0.35, dip }))
   expect(s.notes).toEqual([note(6), note(6)])
 })
+
+// Synthetic laptop view. Rotating the palm towards the floor compresses
+// different length fingers by different amounts, even with a fixed wrist.
+function tilt(turn: number, dip = 0, options: Pose = {}) {
+  const h = hand({ x: 0.18, angle: 0, ...options })
+  for (const [i, p] of h.hand.landmarks.entries()) {
+    p.y = 0.67 + (p.y - 0.295) * (turn - 1) + (p.x - 0.18) * 0.12
+    if (i >= 9 && i <= 12) p.y += [0, 0.4, 0.73, 1][i - 9] * dip
+  }
+  return h
+}
+
+it('stays quiet as upright palms turn into a low hover at laptop frame rates', () => {
+  for (const hz of [9, 11, 12]) {
+    const s = setup(0.82, hz)
+    const right = (turn: number) => tilt(turn, 0, { id: 2, side: -1, x: 0.81 })
+    s.hover(tilt(0), right(0))
+    for (let step = 1; step <= hz; step++) s.push(tilt(step / hz), right(step / hz))
+    for (let i = 0; i < 3; i++) s.push(tilt(1), right(1))
+    expect(s.notes).toEqual([])
+    expect(s.push(tilt(1), right(1)).view).toHaveLength(10)
+    s.push(tilt(1, 0.02), right(1))
+    expect(s.notes).toEqual([note(2)])
+  }
+})
+
+it('acquires still tips despite noisy knuckles without playing through calibration', () => {
+  const s = setup(0.82, 11)
+  for (let i = 0; i < 14; i++) {
+    const h = tilt(1)
+    for (const k of [5, 9, 13, 17]) h.hand.landmarks[k].y += i % 2 ? 0.014 : -0.014
+    const { view } = s.push(h)
+    if (i >= 3) expect(view).toHaveLength(5)
+  }
+  expect(s.notes).toEqual([])
+})
+
+it('releases a raised finger when its palm shifts down but its screen height barely changes', () => {
+  const s = setup(0.82, 11)
+  s.hover(hand())
+  s.push(hand({ dip: { 12: 0.022 } }))
+  const up = hand({ y: 0.439, dip: { 4: -0.02, 8: -0.019, 16: -0.02, 20: -0.018 } })
+  s.push(up)
+  s.push(up)
+  expect(s.offs).toEqual(['1'])
+  s.hover(up)
+  expect(s.notes).toEqual([note(7)])
+})
+
+it('releases after most of a deep stroke even when the finger settles below its old rest', () => {
+  const s = setup(0.82, 12)
+  s.hover(tilt(1))
+  s.push(tilt(1, 0.079))
+  s.push(tilt(1, 0.022))
+  s.push(tilt(1, 0.022))
+  expect(s.notes).toEqual([note(2)])
+  expect(s.offs).toEqual(['1'])
+  s.hover(tilt(1, 0.022))
+  expect(s.notes).toHaveLength(1)
+})
+
+it('plays a large supported middle-finger dip after a brief loss, then rearms', () => {
+  const s = setup(0.82, 11)
+  s.hover(tilt(1))
+  s.push()
+  s.push(tilt(1))
+  for (let i = 0; i < 3; i++) s.push(tilt(1, 0.15))
+  expect(s.notes).toEqual([note(2)])
+  s.push(tilt(1))
+  expect(s.offs).toEqual(['1'])
+  s.push(tilt(1, 0.022))
+  expect(s.notes).toEqual([note(2), note(2)])
+})
+
+it('does not play an isolated implausibly deep estimate even if the joint jumps with it', () => {
+  const s = setup(0.82, 11)
+  s.hover(tilt(1))
+  s.push(tilt(1, 0.16))
+  s.push(tilt(1))
+  expect(s.notes).toEqual([])
+})
+
+it('ignores a thumb rolling with its base but responds when the thumb itself dips', () => {
+  const s = setup(0.82, 11)
+  s.hover(tilt(1))
+  const rolled = tilt(1)
+  for (const k of [1, 2, 3, 4]) rolled.hand.landmarks[k].y += 0.027
+  s.hover(rolled)
+  expect(s.notes).toEqual([])
+  const tap = structuredClone(rolled)
+  tap.hand.landmarks[4].y += 0.03
+  tap.hand.landmarks[3].y += 0.02
+  s.push(tap)
+  expect(s.notes).toEqual([note(0)])
+})
+
+it('keeps a chord on one hand while the other enters hover and relearns its position', () => {
+  const s = setup(0.82, 12)
+  const right = { id: 2, x: 0.81, side: -1 }
+  s.hover(tilt(0), hand(right))
+  const chord = hand({ ...right, dip: { 8: 0.018, 12: 0.018, 16: 0.018 } })
+  for (let i = 0; i <= 6; i++) s.push(tilt(i / 6), chord)
+  s.hover(tilt(1), chord)
+  expect(s.notes).toEqual([13, 12, 11].map(note))
+  expect(s.offs).toEqual([])
+  s.push(tilt(1), hand(right))
+  expect(s.offs).toHaveLength(3)
+})
+
+it('does not release a held finger after a single overestimated frame', () => {
+  const s = setup(0.82, 11)
+  s.hover(tilt(1))
+  s.push(tilt(1, 0.025))
+  s.push(tilt(1, 0.16))
+  s.hover(tilt(1, 0.025))
+  expect(s.notes).toEqual([note(2)])
+  expect(s.offs).toEqual([])
+  s.push(tilt(1))
+  expect(s.offs).toEqual(['1'])
+})
+
+it('accepts a clear stroke after pausing halfway to the activation threshold', () => {
+  const s = setup(0.82, 12)
+  s.hover(tilt(1))
+  for (let i = 0; i < 5; i++) s.push(tilt(1, 0.006))
+  expect(s.notes).toEqual([])
+  for (let i = 0; i < 3; i++) s.push(tilt(1, 0.14))
+  expect(s.notes).toEqual([note(2)])
+  s.push(tilt(1))
+  expect(s.offs).toEqual(['1'])
+})
