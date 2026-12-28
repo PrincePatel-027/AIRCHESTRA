@@ -32,7 +32,11 @@ type LabInstrumentId = PlayableInstrumentId
 const keysLayout = resolveInstrumentLayout('keys', DEFAULT_KEY, DEFAULT_SCALE, false)
 let instrument: LabInstrumentId = 'keys'
 let layout = keysLayout
-const settings = { center: keysLayout.lines[0].y, travel: Number(travel.value) / 1000 }
+const settings = {
+  pianoMotion: true,
+  center: keysLayout.lines[0].y,
+  travel: Number(travel.value) / 1000,
+}
 height.value = String(settings.center * 100)
 const buttons = new Map<number, HTMLButtonElement>()
 const voices = new Map<string, { tone: OscillatorNode; gain: GainNode; note: number }>()
@@ -121,7 +125,7 @@ const labChecks = createLabChecks()
 const trackingReadout = createTrackingReadout()
 // Counts come from the gesture events below, never from the CSV log.
 const tapTrial = createTrialMachine(
-  () => ({ ...settings }),
+  () => ({ center: settings.center, travel: settings.travel }),
   () => instrument,
   () => labChecks.counts(),
 )
@@ -665,7 +669,7 @@ function applyInstrument(selected: LabInstrumentId) {
   instrumentPicker.value = selected
   hint =
     selected === 'keys'
-      ? 'Bend individual fingers down inside the keys. Lift them to release.'
+      ? 'Rest over the keys, then bend to play. Slide a bent finger to change notes. Lift to release.'
       : selected === 'tabla' || selected === 'drumkit'
         ? 'Hover an index fingertip over any colored pad. Tap downward inside it, then lift slightly. Either hand works.'
         : selected === 'guitar'
@@ -804,10 +808,8 @@ function instrumentEngaged(frame: VisionFrame) {
   )
 }
 function drawKeys(frame: VisionFrame, view: FingerView[]) {
-  get('hands').textContent = frame.hands.length + ' / 2'
-  status.textContent = frame.hands.length
-    ? 'Bend a finger inside the keyboard. Lift to release.'
-    : 'Show one or both hands.'
+  const message = frame.hands.length ? 'Tracking your hands' : 'Show one or both hands.'
+  if (status.textContent !== message) status.textContent = message
   observeTrial(
     frame,
     view.some((finger) => finger.state === 'down'),
@@ -815,7 +817,6 @@ function drawKeys(frame: VisionFrame, view: FingerView[]) {
   drawHands(g, frame.tracks ?? [], view)
 }
 function drawInstrument(frame: VisionFrame) {
-  get('hands').textContent = frame.hands.length + ' / 2'
   status.textContent = frame.hands.length
     ? instrument === 'guitar'
       ? 'Select a chord with the left hand and strum with the right.'
@@ -840,7 +841,10 @@ function drawInstrument(frame: VisionFrame) {
   )
 }
 function renderTracking(readout: TrackingReadout) {
-  get('hands').textContent = readout.hands + ' / 2'
+  const hands = get('hands')
+  const label = readout.hands + ' / 2'
+  if (hands.textContent !== label) hands.textContent = label
+  if (!advanced.open) return
   get('track-ids').textContent = readout.ids.length
     ? readout.ids.map((id) => '#' + id).join(' · ')
     : '—'
@@ -933,6 +937,7 @@ button.onclick = async () => {
     const track = camera.getVideoTracks()[0]
     track.onended = () => {
       if (token !== session) return
+      get('interruption').textContent = 'camera disconnected'
       stop('camera lost')
       status.textContent = 'Camera disconnected. Reconnect it and click Start camera.'
     }
@@ -1046,7 +1051,9 @@ button.onclick = async () => {
       model,
       fallback: loader.load,
       continuousGapMs: KEY_FRAME_GAP_MS,
+      yieldAfterDetection: loader.direct(),
       pause(reason) {
+        if (reason !== 'manual tracking restart') get('interruption').textContent = reason
         cancelQuick()
         restartTracking.disabled = true
         restartTracking.hidden = true
@@ -1082,6 +1089,8 @@ button.onclick = async () => {
       },
       failed(message) {
         if (token !== session) return
+        if (get('interruption').textContent === 'None')
+          get('interruption').textContent = 'tracking unavailable'
         stop('tracking unavailable')
         status.textContent = message
       },
@@ -1183,6 +1192,7 @@ function restoreAfterReload() {
     sound.value = voice === 'piano' ? 'piano' : 'tone'
     applyInstrument(selected)
     if (Array.from(target.options).some((o) => o.value === goal)) target.value = goal
+    get('interruption').textContent = 'page reloaded'
     button.textContent = 'Resume camera'
     status.textContent =
       'Page reloaded. Click Resume camera to restore tracking. Start a new trial if needed.'

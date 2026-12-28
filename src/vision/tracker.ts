@@ -24,6 +24,7 @@ export interface VisionTrackerOptions {
   onDetectionError?(error: unknown): void
   onRecordedFrame?(frame: HandFrame, metadata: VideoFrameCallbackMetadata): void
   now?: () => number
+  yieldAfterDetection?: boolean
   continuousGapMs?: number
   predict?: boolean
 }
@@ -61,6 +62,7 @@ export function startVisionTracker(options: VisionTrackerOptions): () => void {
   let totalTrackingMs = 0
   const handIdentities = createHandIdentityTracker(options.continuousGapMs)
   let busy = false
+  let resumeAfter = 0
 
   const emitStatsIfReady = (callbackNow: number) => {
     if (timeSource === null) return
@@ -85,7 +87,7 @@ export function startVisionTracker(options: VisionTrackerOptions): () => void {
     if (stopped) return
     callbackId = options.video.requestVideoFrameCallback(onFrame)
     callbackFrames += 1
-    if (busy) {
+    if (busy || (options.yieldAfterDetection && now() < resumeAfter)) {
       skippedFrames++
       return
     }
@@ -124,7 +126,11 @@ export function startVisionTracker(options: VisionTrackerOptions): () => void {
     } finally {
       busy = false
     }
-    totalTrackingMs += now() - trackingStartedAt
+    const finished = now()
+    const duration = finished - trackingStartedAt
+    // Allow the main thread to paint and handle input after slow synchronous CPU inference.
+    if (options.yieldAfterDetection && duration > 25) resumeAfter = finished + 6
+    totalTrackingMs += duration
     processedFrames += 1
 
     const time = perfToAudio(options.ctx, timestampMs)

@@ -265,3 +265,31 @@ it('allows one pending inference, drops busy frames and ignores late results aft
   await Promise.resolve()
   expect(emitHandFrame).toHaveBeenCalledTimes(1)
 })
+
+it('lets the browser paint after slow compatibility inference without queueing old video frames', () => {
+  let now = 0
+  const fake = new FakeVideoFrames()
+  const model = landmarker()
+  model.detectForVideo.mockImplementation(() => {
+    now += 35
+    return result()
+  })
+  const emitHandFrame = vi.fn()
+  const stop = startVisionTracker({
+    video: fake as unknown as HTMLVideoElement,
+    ctx: audioContext(),
+    landmarker: model,
+    now: () => now,
+    yieldAfterDetection: true,
+    emitHandFrame,
+    emitVisionStats: vi.fn(),
+  })
+  fake.fire(0, metadata(1000))
+  fake.fire(35, metadata(1035))
+  expect(emitHandFrame).toHaveBeenCalledTimes(1)
+  now = 50
+  fake.fire(50, metadata(1050))
+  expect(emitHandFrame).toHaveBeenCalledTimes(2)
+  expect(model.detectForVideo).toHaveBeenLastCalledWith(fake, 1050)
+  stop()
+})
