@@ -2,14 +2,21 @@ import type { ResolvedInstrument } from '../layouts'
 import type { TrackedHand } from '../hands'
 import { BAND_HALF_HEIGHT, TIPS } from '../gestures/keys'
 
-type Reading = { message: string; done: boolean; center?: number; travel?: number; span?: number }
+type Reading = {
+  keyHeight?: number
+  message: string
+  done: boolean
+  center?: number
+  travel?: number
+  span?: number
+}
 function percentile(values: number[], q: number) {
   const sorted = [...values].sort((a, b) => a - b)
   return sorted[Math.floor((values.length - 1) * q)]
 }
 
 // Use audio timestamps and stable IDs. No frames are saved to disk.
-export function measureRest() {
+export function measureRest(tabletop = false) {
   let started: number | undefined,
     first: number | undefined,
     identity = ''
@@ -51,7 +58,7 @@ export function measureRest() {
       for (const tip of TIPS) {
         const key = id + '/' + tip
         const samples = movements.get(key) ?? []
-        samples.push(p[tip].y - palm)
+        samples.push(p[tip].y - (tabletop ? p[tip - 3].y : palm))
         movements.set(key, samples)
         heights.push(p[tip].y)
       }
@@ -65,15 +72,34 @@ export function measureRest() {
       }
     const spans = [...movements.values()].map((v) => percentile(v, 0.95) - percentile(v, 0.05))
     const noise = percentile(spans, 0.9)
-    const center = Math.round((percentile(heights, 0.5) + 0.04) * 100)
+    // Fit the extremes of each finger's resting position, not individual noisy samples.
+    const restingHeight = percentile(heights, 0.5)
+    const reach = Math.max(
+      ...[...movements.values()].map((samples) => Math.abs(percentile(samples, 0.5))),
+    )
+    const low = percentile(heights, 0.04),
+      high = percentile(heights, 0.96)
+    const padding = Math.max(0.14, Math.min(0.26, reach * 0.75))
+    const keyHeight = Math.max(
+      Math.round(200 * BAND_HALF_HEIGHT),
+      Math.ceil((high - low + 0.06 + padding) * 100),
+    )
+    const center = Math.round((low + high + padding - 0.06) * 50)
     if (
       byHand.size > 1 &&
       [...byHand.values()].some(
-        (values) => Math.abs(percentile(values, 0.5) - center / 100) > BAND_HALF_HEIGHT - 0.04,
+        (values) => Math.abs(percentile(values, 0.5) - restingHeight) > BAND_HALF_HEIGHT * 1.5,
       )
     )
       return { done: true, message: 'Bring both hands to the same height and retry.' }
-    if (center < 18 || center > 83)
+    if (
+      restingHeight < 0.14 ||
+      center < 18 ||
+      (!tabletop && restingHeight > 0.79) ||
+      keyHeight > 60 ||
+      low < 0.025 ||
+      high > 0.88
+    )
       return {
         done: true,
         message: 'Move your fingertips closer to the middle of the screen and retry.',
@@ -86,10 +112,11 @@ export function measureRest() {
       return { done: true, message: 'Too much finger movement. Hold still and retry.' }
     return {
       done: true,
-      center,
-      travel: Math.max(25, Math.ceil(noise * 1500)),
+      keyHeight,
+      center: clampCenter(center, keyHeight),
+      travel: Math.max(tabletop ? 18 : 25, Math.ceil(noise * 1500)),
       span: handWidths.length ? percentile(handWidths, 0.35) : undefined,
-      message: 'Fit applied. Play normally or adjust keyboard width in Advanced tools.',
+      message: 'Fit applied. Adjust key height or width in Advanced tools if needed.',
     }
   }
 }
@@ -103,4 +130,9 @@ export function resizeKeys(layout: ResolvedInstrument, width: number): ResolvedI
   const scale = width / 100
   const at = (x: number) => 0.5 + (x - 0.5) * scale
   return { ...layout, lines: layout.lines.map((l) => ({ ...l, x0: at(l.x0), x1: at(l.x1) })) }
+}
+
+export function clampCenter(center: number, keyHeight: number) {
+  const edge = Math.ceil(keyHeight / 2)
+  return Math.max(edge, Math.min(100 - edge, center))
 }

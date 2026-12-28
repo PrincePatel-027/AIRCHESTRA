@@ -209,3 +209,98 @@ it('accepts a fast sweep in one frame when the palm moves with it', () => {
   keys.push(0.17, [moved], layout)
   expect(path).toEqual([4, 5, 6, 7, 8, 9].map(note))
 })
+
+function deskLab(tabletop = true) {
+  const path: number[] = [],
+    offs: string[] = []
+  const keys = createKeysGesture(
+    {
+      id: () => String(path.length),
+      emitNote: (e, via) => path.push(...(via ?? []), e.note),
+      emitOff: (e) => offs.push(e.id),
+    },
+    { pianoMotion: true, tabletop, halfHeight: 0.24, center: 0.6, travel: 0.018 },
+  )
+  const push = (
+    t: number,
+    i: number,
+    y: number,
+    id = 1,
+    base = 0.42,
+    side: 'Left' | 'Right' = 'Left',
+  ) => {
+    const h = hand(id, center(i), y, 8, base)
+    h.hand.handedness = side
+    for (const j of [0, 5, 9, 13, 17]) h.hand.landmarks[j].x = center(i)
+    h.hand.landmarks[6] = { x: center(i), y: base + 0.02, z: 0 }
+    keys.push(t, [h], layout)
+  }
+  const gap = (t: number) => keys.push(t, [], layout)
+  return { push, gap, path, offs }
+}
+it('accepts a tabletop tap moving away from the knuckle outside the old fixed band, but ignores whole hand movement', () => {
+  const s = deskLab()
+  s.push(0, 4, 0.75)
+  s.push(0.05, 4, 0.78, 1, 0.45)
+  expect(s.path).toEqual([])
+  s.push(0.1, 4, 0.805, 1, 0.45)
+  expect(s.path).toEqual([note(4)])
+  s.push(0.15, 4, 0.78, 1, 0.45)
+  expect(s.offs).toHaveLength(1)
+})
+it('reconnects a bent finger during a short sweep dropout with a changed tracker ID', () => {
+  const s = deskLab()
+  s.push(0, 4, 0.61)
+  s.push(0.06, 4, 0.67)
+  s.push(0.12, 6, 0.67)
+  s.gap(0.23)
+  s.push(0.3, 9, 0.67, 3)
+  expect(s.path).toEqual([4, 5, 6, 7, 8, 9].map(note))
+  s.push(0.36, 9, 0.61, 3)
+  expect(s.offs).toHaveLength(3)
+})
+it('waits out a single blurred lift during a moving sweep, without playing that sample', () => {
+  const s = deskLab()
+  s.push(0, 4, 0.61)
+  s.push(0.06, 4, 0.67)
+  s.push(0.12, 6, 0.67)
+  s.push(0.17, 7, 0.61)
+  expect(s.path).toEqual([4, 5, 6].map(note))
+  expect(s.offs).toHaveLength(1)
+  s.push(0.22, 8, 0.67)
+  expect(s.path).toEqual([4, 5, 6, 7, 8].map(note))
+  s.push(0.28, 8, 0.61)
+  expect(s.offs).toHaveLength(3)
+})
+it.each(['late', 'opposite', 'open'] as const)(
+  'does not continue a sweep on an %s return',
+  (reason) => {
+    const s = deskLab()
+    s.push(0, 4, 0.61)
+    s.push(0.06, 4, 0.67)
+    s.push(0.12, 6, 0.67)
+    s.gap(0.23)
+    s.push(
+      reason === 'late' ? 0.4 : 0.3,
+      9,
+      reason === 'open' ? 0.61 : 0.67,
+      3,
+      0.42,
+      reason === 'opposite' ? 'Right' : 'Left',
+    )
+    s.gap(0.57)
+    expect(s.path).toEqual([4, 5, 6].map(note))
+    expect(s.offs).toHaveLength(2)
+  },
+)
+
+it('reconnects a reversed sweep using the last observed key, even before it crosses the original press', () => {
+  const s = deskLab()
+  s.push(0, 3, 0.61)
+  s.push(0.04, 3, 0.67)
+  s.push(0.09, 9, 0.67)
+  s.push(0.14, 7, 0.67)
+  s.gap(0.25)
+  s.push(0.31, 5, 0.67, 3)
+  expect(s.path).toEqual([3, 4, 5, 6, 7, 8, 9, 8, 7, 6, 5].map(note))
+})

@@ -29,6 +29,10 @@
               <option value="tone">Original tone</option>
               <option value="piano">Studio piano · synth</option>
             </select>
+            <select id="posture" aria-label="Piano playing position">
+              <option value="upright">Upright</option>
+              <option value="desk">Tabletop · beta</option>
+            </select>
             <button id="fit" disabled>Fit to hands</button>
             <button id="quick" disabled>Quick check</button>
           </div>
@@ -95,8 +99,10 @@
               </div>
               <label for="width">Keyboard width <output id="width-value"></output></label>
               <input id="width" type="range" min="40" max="100" step="1" value="100" />
-              <label for="height">Keyboard height <output id="level"></output></label
-              ><input id="height" type="range" min="18" max="83" step="1" />
+              <label for="key-height">Key height <output id="key-height-value"></output></label>
+              <input id="key-height" type="range" min="18" max="60" step="1" value="28" />
+              <label for="height">Vertical position <output id="level"></output></label
+              ><input id="height" type="range" min="9" max="91" step="1" />
               <label for="travel">Press distance <output id="distance"></output></label
               ><input id="travel" type="range" min="12" max="65" value="25" />
 

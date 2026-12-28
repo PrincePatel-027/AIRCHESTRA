@@ -6,8 +6,11 @@ import type { ResolvedInstrument } from '../layouts'
 export const TIPS = [4, 8, 12, 16, 20] as const
 export const BAND_HALF_HEIGHT = 0.14
 export const KEY_FRAME_GAP_MS = 250
+const SWEEP_GRACE = 0.22
 const PRESS_WINDOW = 0.16
 export interface KeySettings {
+  tabletop?: boolean
+  halfHeight?: number
   pianoMotion?: boolean
   center?: number
   travel?: number
@@ -29,7 +32,12 @@ interface Finger {
   strength?: number
   struck?: number
   direction?: number
+  sweepX?: number
   palmX?: number
+  palmY?: number
+  side?: TrackedHand['hand']['handedness']
+  swept?: number
+  uncertain?: boolean
 }
 interface KeyCallbacks {
   id(): string
@@ -43,8 +51,45 @@ export interface FingerView {
   state: 'outside' | 'ready' | 'down'
 }
 
+function handCenter(points: TrackedHand['hand']['landmarks']) {
+  return {
+    x: (points[0].x + points[5].x + points[9].x + points[13].x + points[17].x) / 5,
+    y: (points[0].y + points[5].y + points[9].y + points[13].y + points[17].y) / 5,
+  }
+}
 export function createKeysGesture(events: KeyCallbacks, settings: KeySettings) {
   const fingers = new Map<string, Finger>()
+  // A single missing frame at 10 FPS can give a returning hand a new tracker ID.
+  // Recover only an already moving finger on an unambiguous, matching hand.
+  function reconnect(time: number, tracks: TrackedHand[]) {
+    for (const [key, f] of fingers) {
+      if (
+        f.swept === undefined ||
+        time - f.swept > SWEEP_GRACE ||
+        f.note === undefined ||
+        !f.direction
+      )
+        continue
+      const [id, tip] = key.split('/').map(Number)
+      if (tracks.some((t) => t.id === id)) continue
+      const candidates = tracks.filter((t) => t.hand.handedness === f.side)
+      if (candidates.length !== 1) continue
+      const next = candidates[0]
+      const dest = next.id + '/' + tip
+      if (fingers.has(dest)) continue
+      const points = next.hand.landmarks
+      const palm = handCenter(points)
+      const dx = palm.x - f.palmX!
+      if (Math.abs(dx) > 0.32 || dx * f.direction < -0.025 || Math.abs(palm.y - f.palmY!) > 0.09)
+        continue
+      const relative = points[tip].y - (settings.tabletop ? points[tip - 3].y : palm.y)
+      const tipShift = points[tip].x - f.sweepX!
+      if (tipShift * f.direction < -0.015 || Math.abs(tipShift - dx) > 0.12) continue
+      if (relative <= f.rest!.relative + (settings.travel ?? 0.025) * 0.45) continue
+      fingers.delete(key)
+      fingers.set(dest, f)
+    }
+  }
   const sounding = new Map<number, string>()
   function releaseUnused(time: number) {
     const held = new Set([...fingers.values()].map((f) => f.note))
@@ -68,7 +113,15 @@ export function createKeysGesture(events: KeyCallbacks, settings: KeySettings) {
         last = layout.lines[layout.lines.length - 1]
       const center = settings.center ?? layout.lines[0].y
       const travel = settings.travel ?? 0.025
+      if (motion) reconnect(time, tracks)
       for (const [key, f] of fingers) {
+        if (
+          motion &&
+          f.note !== undefined &&
+          f.swept !== undefined &&
+          time - f.swept <= SWEEP_GRACE
+        )
+          continue
         if (
           expired(time, f.last) &&
           (time - f.last > KEY_FRAME_GAP_MS / 1000 ||
@@ -79,12 +132,12 @@ export function createKeysGesture(events: KeyCallbacks, settings: KeySettings) {
       releaseUnused(time)
       for (const { id, hand } of tracks) {
         const points = hand.landmarks
-        const palmY = (points[0].y + points[5].y + points[9].y + points[13].y + points[17].y) / 5
-        const palmX = (points[0].x + points[5].x + points[9].x + points[13].x + points[17].x) / 5
+        const { x: palmX, y: palmY } = handCenter(points)
+        const reference = (tip: number) => (settings.tabletop ? points[tip - 3].y : palmY)
         // Compare neighbouring bends on the same hand before committing any note.
         const bends = TIPS.map((tip) => {
           const f = fingers.get(id + '/' + tip)
-          const dy = points[tip].y - palmY
+          const dy = points[tip].y - reference(tip)
           if (!f) return 0
           if (f.struck !== undefined && time - f.struck <= 0.12) return f.strength ?? 0
           let peak = 0
@@ -96,7 +149,7 @@ export function createKeysGesture(events: KeyCallbacks, settings: KeySettings) {
         for (const [index, point] of TIPS.entries()) {
           const key = id + '/' + point
           const { x, y } = points[point]
-          const relative = y - palmY
+          const relative = y - reference(point)
           // A rigid palm rotation moves tips vertically without shortening the finger.
           const base = points[point - 3]
           const reach = Math.hypot(((x - base.x) * 4) / 3, y - base.y)
@@ -110,21 +163,43 @@ export function createKeysGesture(events: KeyCallbacks, settings: KeySettings) {
           const edgePinky = motion && point === 20 && (line === first || line === last)
           const threshold = edgePinky ? travel * 0.75 : travel
           const inside =
-            !!line && Math.abs(y - center) <= BAND_HALF_HEIGHT + (edgePinky ? 0.025 : 0)
+            !!line &&
+            Math.abs(y - center) <=
+              (settings.halfHeight ?? BAND_HALF_HEIGHT) + (edgePinky ? 0.025 : 0)
           const finger: Finger = fingers.get(key) ?? { last: time, history: [] }
           fingers.set(key, finger)
           const palmShift = palmX - (finger.palmX ?? palmX)
           finger.palmX = palmX
+          finger.palmY = palmY
+          finger.side = hand.handedness
           const gap = time - finger.last
           finger.last = time
           if (finger.note !== undefined) {
             // Return towards the pre-press pose, not the noisiest deep sample.
             const rest = finger.rest!
-            const lift = relative <= rest.relative + travel * 0.45 && y <= rest.y + travel * 0.5
-            const clearLift = relative <= rest.relative + travel * 0.1 && y <= rest.y + travel * 0.1
+            const lift =
+              relative <= rest.relative + travel * 0.45 &&
+              (settings.tabletop || y <= rest.y + travel * 0.5)
+            const clearLift =
+              relative <= rest.relative + travel * 0.1 &&
+              (settings.tabletop || y <= rest.y + travel * 0.1)
             const release = clearLift || (lift && finger.lifting)
             finger.lifting = lift
-            if (!inside || release) {
+            // A blurred fingertip can appear straight for one sample during a fast sweep.
+            // Never advance into a new note from that sample or extrapolate an unseen pose.
+            const uncertain =
+              motion &&
+              !finger.uncertain &&
+              finger.swept !== undefined &&
+              time - finger.swept <= 0.14 &&
+              !!line &&
+              Math.abs(palmShift) > 0.012 &&
+              (release || !inside)
+            finger.uncertain = uncertain
+            if (uncertain) {
+              finger.lifting = false
+            } else if (!inside || release) {
+              finger.swept = undefined
               finger.note = undefined
               finger.struck = undefined
               finger.settling = motion && !inside
@@ -164,6 +239,8 @@ export function createKeysGesture(events: KeyCallbacks, settings: KeySettings) {
                 }
                 finger.note = line.resolvedNote
                 finger.direction = direction
+                finger.sweepX = x
+                finger.swept = time
                 attacks.set(finger.note, 0.65)
                 if (passed.length) sweeps.set(finger.note, passed)
                 finger.candidate = undefined
@@ -171,6 +248,7 @@ export function createKeysGesture(events: KeyCallbacks, settings: KeySettings) {
             } else {
               finger.candidate = undefined
               finger.direction = undefined
+              finger.swept = undefined
             }
           } else {
             const history = finger.history
@@ -181,7 +259,10 @@ export function createKeysGesture(events: KeyCallbacks, settings: KeySettings) {
             // Crossing into the band or dropping the whole palm establishes a new rest pose.
             const prior = history.at(-1)
             if (motion) {
-              if (!inside || (prior && Math.abs(palmY - (prior.y - prior.relative)) > 0.04))
+              if (
+                !inside ||
+                (prior && Math.abs(reference(point) - (prior.y - prior.relative)) > 0.04)
+              )
                 finger.settling = true
               if (finger.settling) {
                 // Let the hand finish entering before using the tip as a press baseline.
@@ -211,6 +292,7 @@ export function createKeysGesture(events: KeyCallbacks, settings: KeySettings) {
             // Use projected knuckle-to-tip shortening when the chain has a usable shape.
             const straight =
               start &&
+              !settings.tabletop &&
               point !== 4 &&
               Math.hypot(points[point - 2].x - base.x, points[point - 2].y - base.y) > 0.009 &&
               start.reach > 0.055 &&
