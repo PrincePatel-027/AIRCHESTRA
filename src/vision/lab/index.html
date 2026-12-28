@@ -78,7 +78,7 @@
           <div class="row"><span>Hands</span><b id="hands">0 / 2</b></div>
           <div class="row"><span>Playing</span><b id="notes">—</b></div>
           <div id="air-tools" hidden>
-            <div class="row"><span>Fingers ready</span><b id="air-count">—</b></div>
+            <div class="row"><span>Fingers mapped</span><b id="air-count">—</b></div>
             <label for="effort">Tap distance <output id="effort-name">Light</output></label>
             <input type="range" id="effort" min="1" max="5" value="2" />
             <div class="tools">
@@ -97,6 +97,13 @@
           <p id="extra"></p>
           <details id="advanced">
             <summary>Advanced tools</summary>
+            <div id="motion-tools" hidden>
+              <p>
+                Captures hand coordinates and timing on this device. No video or audio. Save before
+                stopping the camera.
+              </p>
+              <button id="motion-take" disabled>Capture 10 s of hand motion</button>
+            </div>
             <div class="row"><span>Last interruption</span><b id="interruption">None</b></div>
             <div class="tools">
               <label id="target-label" for="target"><span id="target-kind">Target key</span></label>

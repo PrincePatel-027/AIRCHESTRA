@@ -1,6 +1,7 @@
 import type { airKeys } from './air'
 import type { VisionFrame } from '../hands'
 import { drawSkeletons } from './overlay'
+import { motionTake } from './motionTake'
 
 type Air = ReturnType<typeof airKeys>
 export function airPanel(
@@ -8,6 +9,7 @@ export function airPanel(
   buttons: Map<number, HTMLButtonElement>,
   now: () => number,
   nameOf: (note: number) => string,
+  video: HTMLVideoElement,
 ) {
   const learn = get<HTMLButtonElement>('learn-tap')
   const standard = get<HTMLButtonElement>('standard-tap')
@@ -16,12 +18,15 @@ export function airPanel(
   const status = get('status')
   let engine: Air | undefined
   let teaching = false
+  const capture = get<HTMLButtonElement>('motion-take')
+  const motion = motionTake(capture, video, reset)
   function level() {
     get('effort-name').textContent = ['Feather', 'Light', 'Medium', 'Firm', 'Deep'][
       Number(effort.value) - 1
     ]
   }
   function reset() {
+    motion.reset()
     teaching = false
     learn.textContent = 'Learn my tap'
     count.textContent = '—'
@@ -31,6 +36,7 @@ export function airPanel(
   learn.onclick = () => {
     if (teaching) return reset()
     if (!engine) return
+    motion.reset()
     engine.teach(now())
     teaching = true
     learn.textContent = 'Cancel'
@@ -47,13 +53,17 @@ export function airPanel(
   level()
   return {
     reset,
+    record: motion.record,
+    showMotion(air: boolean) {
+      get('motion-tools').hidden = !air || !motion.enabled
+    },
     configure(air: Air | undefined) {
       engine = air
       standard.hidden = true
       learn.disabled = !air
     },
     lock(busy: boolean) {
-      learn.disabled = standard.disabled = effort.disabled = busy || !engine
+      capture.disabled = learn.disabled = standard.disabled = effort.disabled = busy || !engine
     },
     effort: () => [0.58, 0.82, 1, 1.32, 1.7][Number(effort.value) - 1],
     draw(g: CanvasRenderingContext2D, frame: VisionFrame, result: ReturnType<Air['push']>) {
