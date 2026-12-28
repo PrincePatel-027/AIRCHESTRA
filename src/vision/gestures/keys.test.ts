@@ -191,3 +191,36 @@ it('does not reuse an old identity after a genuinely missing hand', () => {
   tracker.update([], 0.05)
   expect(tracker.update([pose('Right')], 0.13)[0].id).not.toBe(id)
 })
+
+it('transfers a held lab key after two adjacent center samples through the full filter', () => {
+  const notes: NoteEvent[] = []
+  const offs: NoteOff[] = []
+  const engine = createVisionEngine({
+    experimentalKeys: { pianoMotion: true },
+    predict: false,
+    id: () => String(notes.length + 1),
+    now: () => 1,
+    emitNote: (e) => notes.push(e),
+    emitOff: (e) => offs.push(e),
+    emitCancel: () => {},
+    emitControl: () => {},
+    emitLog: () => {},
+    emitBend: () => {},
+  })
+  bus.emit('instrument:select', { instrument: 'keys' })
+  try {
+    for (let i = 0; i < 4; i++) {
+      const hand = pose('Right', i === 0 ? [] : [8])
+      if (i >= 2) hand.landmarks[8].x = center(10)
+      engine.push({ time: i * 0.033, hands: [hand], timeSource: 'captureTime' })
+      if (i === 2) expect(notes).toHaveLength(1)
+    }
+    expect(notes.map((e) => e.note)).toEqual([
+      layout.lines[9].resolvedNote,
+      layout.lines[10].resolvedNote,
+    ])
+    expect(offs).toEqual([{ id: '1', time: 0.099 }])
+  } finally {
+    engine.stop()
+  }
+})

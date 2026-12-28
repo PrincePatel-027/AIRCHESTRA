@@ -10,7 +10,7 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-function setup() {
+function setup(yieldAfterDetection = false) {
   let next: FrameRequestCallback | undefined
   vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
     next = cb
@@ -39,6 +39,7 @@ function setup() {
     failed = vi.fn(),
     emitHandFrame = vi.fn()
   const { stop, restart } = monitorSession({
+    yieldAfterDetection,
     video,
     track: track as unknown as MediaStreamTrack,
     ctx: {} as AudioContext,
@@ -169,4 +170,30 @@ it('offers a fresh start when video playback hangs', () => {
   } finally {
     vi.useRealTimers()
   }
+})
+
+it('renews the compatibility video callbacks first and replaces the detector only on repeated stalls', async () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(0)
+  const t = setup(true)
+  const first = t.latest()
+  clock.mockReturnValue(5100)
+  t.tick()
+  expect(t.pause).toHaveBeenCalledWith('video frame timeout')
+  expect(t.fallback).not.toHaveBeenCalled()
+  expect(t.model.close).not.toHaveBeenCalled()
+  const frame = { hands: [], time: 5.2, timeSource: 'presentationTime' as const }
+  first.emitHandFrame(frame, [])
+  expect(t.emitHandFrame).not.toHaveBeenCalled()
+  t.latest().emitHandFrame(frame, [])
+  expect(t.emitHandFrame).toHaveBeenCalledTimes(1)
+  clock.mockReturnValue(10300)
+  t.tick()
+  expect(t.fallback).not.toHaveBeenCalled()
+  clock.mockReturnValue(15500)
+  t.tick()
+  await Promise.resolve()
+  expect(t.fallback).toHaveBeenCalledTimes(1)
+  expect(t.model.close).toHaveBeenCalledTimes(1)
+  t.stop()
 })

@@ -17,6 +17,7 @@ export function monitorSession(options: LabSession) {
   let cancel: (() => void) | undefined
   let disposed = false,
     retried = false
+  let rebound = false
   let usingCpu = false
   let generation = 0
   let lastFrame = 0
@@ -44,7 +45,7 @@ export function monitorSession(options: LabSession) {
     }
     retried = true
     usingCpu = true
-    pause('restarting hand tracking on CPU')
+    pause(error ? 'detector error' : 'manual tracking restart')
     const prior = model
     model = undefined
     try {
@@ -67,6 +68,14 @@ export function monitorSession(options: LabSession) {
   function watch() {
     if (!cancel || unavailable()) return
     if (performance.now() - lastFrame > 5000) {
+      // Direct CPU detection is synchronous. With no frames, renew the video callbacks
+      // before throwing away a loaded model and allocating another WASM runtime.
+      if (options.yieldAfterDetection && !rebound) {
+        rebound = true
+        pause('video frame timeout')
+        void resume()
+        return
+      }
       void recover(new Error('No camera frames processed for five seconds'))
       return
     }
@@ -99,6 +108,7 @@ export function monitorSession(options: LabSession) {
         },
         emitHandFrame(frame, tracks) {
           if (id !== generation || unavailable()) return
+          rebound = false
           // Allow a fresh automatic recovery after a sustained healthy interval.
           if (performance.now() - started > 10000) retried = false
           lastFrame = performance.now()
