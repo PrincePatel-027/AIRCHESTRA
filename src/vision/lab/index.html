@@ -58,6 +58,12 @@
         </div>
         <aside>
           <h2>Live tracking</h2>
+          <label id="source-label" hidden
+            >Camera source
+            <select id="source">
+              <option value="">Browser default</option>
+            </select>
+          </label>
           <p id="status" role="status">Camera off. Click a key to check your sound.</p>
           <button id="restart-tracking" hidden>Restart tracking on CPU</button>
           <div class="row"><span>Hands</span><b id="hands">0 / 2</b></div>

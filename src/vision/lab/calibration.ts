@@ -26,6 +26,12 @@ export function measureRest(tabletop = false) {
   const medians: number[] = []
   const movements = new Map<string, number[]>()
   return (time: number, tracks: TrackedHand[]): Reading => {
+    if (tabletop && started === undefined && !tracks.length)
+      return {
+        done: false,
+        message:
+          'Slide your hands a little farther from the laptop until fingertips and knuckles appear.',
+      }
     started ??= time
     if (time - started > 8)
       return {
@@ -80,11 +86,15 @@ export function measureRest(tabletop = false) {
     const low = percentile(heights, 0.04),
       high = percentile(heights, 0.96)
     const padding = Math.max(0.14, Math.min(0.26, reach * 0.75))
+    const travel = Math.max(tabletop ? 18 : 25, Math.ceil(noise * 1500))
+    // At a shallow camera angle most of the desk is near the bottom edge.
+    // Keep space for the actual tap, trimming only surplus padding.
+    const bottom = tabletop ? Math.min(1, high + padding) : high + padding
     const keyHeight = Math.max(
       Math.round(200 * BAND_HALF_HEIGHT),
-      Math.ceil((high - low + 0.06 + padding) * 100),
+      Math.ceil((bottom - low + 0.06) * 100),
     )
-    const center = Math.round((low + high + padding - 0.06) * 50)
+    const center = Math.round((low + bottom - 0.06) * 50)
     if (
       byHand.size > 1 &&
       [...byHand.values()].some(
@@ -92,13 +102,19 @@ export function measureRest(tabletop = false) {
       )
     )
       return { done: true, message: 'Bring both hands to the same height and retry.' }
+    if (tabletop && high + travel / 1000 + 0.02 > 1)
+      return {
+        done: true,
+        message:
+          'Too close to the bottom edge. Move your hands slightly farther from the laptop and choose Fit to hands.',
+      }
     if (
       restingHeight < 0.14 ||
       center < 18 ||
       (!tabletop && restingHeight > 0.79) ||
       keyHeight > 60 ||
       low < 0.025 ||
-      high > 0.88
+      (!tabletop && high > 0.88)
     )
       return {
         done: true,
@@ -114,7 +130,7 @@ export function measureRest(tabletop = false) {
       done: true,
       keyHeight,
       center: clampCenter(center, keyHeight),
-      travel: Math.max(tabletop ? 18 : 25, Math.ceil(noise * 1500)),
+      travel,
       span: handWidths.length ? percentile(handWidths, 0.35) : undefined,
       message: 'Fit applied. Adjust key height or width in Advanced tools if needed.',
     }

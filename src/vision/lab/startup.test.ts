@@ -44,3 +44,13 @@ it('never starts fallback after a cancelled worker startup', async () => {
   await expect(loader.load()).rejects.toThrow('cancelled')
   expect(direct).not.toHaveBeenCalled()
 })
+it('keeps the chosen desk camera on constraint fallback', async () => {
+  const getUserMedia = vi
+    .fn()
+    .mockRejectedValueOnce(new DOMException('unsupported', 'OverconstrainedError'))
+    .mockResolvedValueOnce('stream')
+  await openCamera({ getUserMedia } as unknown as MediaDevices, () => true, 'desk')
+  expect(getUserMedia).toHaveBeenCalledTimes(2)
+  for (const [request] of getUserMedia.mock.calls)
+    expect(request).toMatchObject({ video: { deviceId: { exact: 'desk' } }, audio: false })
+})

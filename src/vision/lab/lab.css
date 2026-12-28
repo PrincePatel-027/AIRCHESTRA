@@ -323,3 +323,9 @@ details {
 #advanced select {
   max-width: 100%;
 }
+
+#source {
+  display: block;
+  width: 100%;
+  max-width: 260px;
+}

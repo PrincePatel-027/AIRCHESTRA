@@ -24,6 +24,32 @@ const video = document.querySelector('video')!
 const canvas = document.querySelector('canvas')!
 const g = canvas.getContext('2d')!
 const button = get<HTMLButtonElement>('camera')
+const source = get<HTMLSelectElement>('source')
+let cameraListVersion = 0
+async function listCameras() {
+  const version = ++cameraListVersion
+  try {
+    const inputs = (await navigator.mediaDevices.enumerateDevices()).filter(
+      (d) => d.kind === 'videoinput' && d.deviceId,
+    )
+    if (version !== cameraListVersion) return
+    const selected = source.value
+    source.replaceChildren(
+      new Option('Browser default', ''),
+      ...inputs.map((d, i) => new Option(d.label || 'Camera ' + (i + 1), d.deviceId)),
+    )
+    if (inputs.some((d) => d.deviceId === selected)) source.value = selected
+    get('source-label').hidden = inputs.length < 2 && !source.value
+  } catch {
+    // Enumeration is optional. The default camera can still work.
+  }
+}
+void listCameras()
+navigator.mediaDevices?.addEventListener?.('devicechange', listCameras)
+source.onchange = () => {
+  if (stream || button.textContent === 'Cancel') stop('camera changed')
+  status.textContent = 'Camera selected. Click Start camera.'
+}
 const keys = get('keys')
 const keyHeight = get<HTMLInputElement>('key-height')
 const posture = get<HTMLSelectElement>('posture')
@@ -705,7 +731,7 @@ function applyInstrument(selected: LabInstrumentId) {
   hint =
     selected === 'keys'
       ? settings.tabletop
-        ? 'Angle the camera down so it sees your fingertips and knuckles. Rest your forearms, hover above the desk and tap down. Lift to release.'
+        ? 'Auto-fit · Hover for two seconds with fingertips and knuckles visible. Tap down to play and lift to release.'
         : 'Rest over the keys, then bend to play. Slide a bent finger to change notes. Lift to release.'
       : selected === 'tabla' || selected === 'drumkit'
         ? 'Hover an index fingertip over any colored pad. Tap downward inside it, then lift slightly. Either hand works.'
@@ -718,7 +744,7 @@ function applyInstrument(selected: LabInstrumentId) {
   get('extra').textContent =
     selected === 'keys'
       ? settings.tabletop
-        ? 'Use Fit to hands with fingers hovering just above the desk. Keep the camera at an angle so it can see the tap.'
+        ? 'Keep your screen comfortable. Move your hands farther from the webcam or raise the playing surface. Use Fit to hands to refit.'
         : 'Play a chord with both hands. Lift one finger at a time, then tap one key twice.'
       : selected === 'guitar'
         ? 'Change chords and strum upwards.'
@@ -788,8 +814,13 @@ posture.onchange = () => {
   travel.value = settings.tabletop ? '18' : travel.defaultValue
   calibrate()
   applyInstrument('keys')
-  feedback.hidden = false
-  feedback.textContent = 'Use Fit to hands again in this position.'
+  if (settings.tabletop && engine && !trial.disabled) beginFit()
+  else {
+    feedback.hidden = false
+    feedback.textContent = settings.tabletop
+      ? 'Auto-fit starts with the camera.'
+      : 'Use Fit to hands again in this position.'
+  }
 }
 function finishFit(message: string) {
   measuring = undefined
@@ -805,6 +836,10 @@ fit.onclick = () => {
     finishFit('Fit cancelled. Your settings are unchanged.')
     return
   }
+  beginFit()
+}
+function beginFit() {
+  cancelQuick()
   tapTrial.interrupt('fit started', audioNow())
   resetGestures()
   measuring = measureRest(settings.tabletop)
@@ -995,12 +1030,13 @@ button.onclick = async () => {
         'Camera access is unavailable. Open the lab on localhost or 127.0.0.1 in your browser.'
       return
     }
-    const camera = await openCamera(navigator.mediaDevices, () => token === session)
+    const camera = await openCamera(navigator.mediaDevices, () => token === session, source.value)
     if (token !== session) {
       camera.getTracks().forEach((t) => t.stop())
       return
     }
     stream = camera
+    void listCameras()
     const track = camera.getVideoTracks()[0]
     track.onended = () => {
       if (token !== session) return
@@ -1116,6 +1152,7 @@ button.onclick = async () => {
     refresh()
     clearTimeout(startupTimer)
     button.textContent = 'Stop camera'
+    if (instrument === 'keys' && settings.tabletop) beginFit()
     let lastSeen = performance.now()
     let slowReadings = 0
     tracking = monitorSession({
@@ -1197,6 +1234,7 @@ button.onclick = async () => {
           ? 'Keep your forearms supported and hover just above the desk.'
           : 'Hold your hands comfortably open.'
         const reading = measuring(frame.time, tracks)
+        if (settings.tabletop) status.textContent = reading.message
         if (feedback.textContent !== reading.message) feedback.textContent = reading.message
         if (!reading.done) return
         finishFit(reading.message)
@@ -1244,11 +1282,15 @@ button.onclick = async () => {
             ? 'Camera is busy. Close other camera apps or tabs and click Start camera.'
             : error instanceof DOMException && error.name === 'NotFoundError'
               ? 'No camera found. Reconnect it and click Start camera.'
-              : 'Failed during ' +
-                stage +
-                ' (' +
-                (error instanceof Error ? error.name : 'unknown error') +
-                '). Click Start camera to retry.'
+              : source.value &&
+                  error instanceof DOMException &&
+                  error.name === 'OverconstrainedError'
+                ? 'Selected camera unavailable. Choose another camera and retry.'
+                : 'Failed during ' +
+                  stage +
+                  ' (' +
+                  (error instanceof Error ? error.name : 'unknown error') +
+                  '). Click Start camera to retry.'
     console.error(error)
   }
 }
