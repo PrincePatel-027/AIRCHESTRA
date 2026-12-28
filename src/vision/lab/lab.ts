@@ -1,13 +1,7 @@
+import { openCamera, cpuLoader } from './startup'
 import { cpuDetector } from './detector'
 import { quickCheck } from './quick'
-import {
-  CAMERA_HEIGHT,
-  CAMERA_WIDTH,
-  DEFAULT_KEY,
-  DEFAULT_SCALE,
-  SAMPLE_RATE,
-  FALLBACK_FPS,
-} from '../../contracts/constants'
+import { DEFAULT_KEY, DEFAULT_SCALE, SAMPLE_RATE } from '../../contracts/constants'
 import { createPlayable, playableLayout, spatialFrame, fretNote, FRET_COUNT } from './playable'
 import type { VisionEngineOptions } from '../engine'
 import { degreeToMidi } from '../../contracts/instruments'
@@ -913,23 +907,24 @@ button.onclick = async () => {
     return
   }
   const token = ++session
+  let stage = 'camera access'
   button.textContent = 'Cancel'
   status.textContent = 'Waiting for camera access…'
   startupTimer = window.setTimeout(() => {
     if (token !== session) return
     stop('camera startup timed out')
-    status.textContent = 'Camera startup timed out. Close other camera tabs and click Start camera.'
+    status.textContent =
+      'Timed out during ' + stage + '. Close other camera tabs and click Start camera.'
   }, 30000)
   try {
     const ctx = unlock()
-    const camera = await navigator.mediaDevices.getUserMedia({
-      video: {
-        width: CAMERA_WIDTH,
-        height: CAMERA_HEIGHT,
-        frameRate: { ideal: FALLBACK_FPS, max: FALLBACK_FPS },
-      },
-      audio: false,
-    })
+    if (!navigator.mediaDevices?.getUserMedia) {
+      stop()
+      status.textContent =
+        'Camera access is unavailable. Open the lab on localhost or 127.0.0.1 in your browser.'
+      return
+    }
+    const camera = await openCamera(navigator.mediaDevices, () => token === session)
     if (token !== session) {
       camera.getTracks().forEach((t) => t.stop())
       return
@@ -941,13 +936,24 @@ button.onclick = async () => {
       stop('camera lost')
       status.textContent = 'Camera disconnected. Reconnect it and click Start camera.'
     }
+    stage = 'camera playback'
+    status.textContent = 'Starting camera preview…'
     video.srcObject = camera
     await video.play()
     if (token !== session) return
     get('intro').hidden = true
-    status.textContent = 'Loading hand tracking…'
-    const cpuOnly = new URLSearchParams(location.search).get('cpu') === '1'
-    const model = await (cpuOnly ? cpuDetector() : createHandLandmarker())
+    stage = 'hand tracking'
+    status.textContent = 'Camera on. Loading hand tracking…'
+    const params = new URLSearchParams(location.search)
+    const compatibility = params.get('compat') === '1'
+    const cpuOnly = compatibility || params.get('cpu') === '1'
+    const loader = cpuLoader(
+      cpuDetector,
+      () => createHandLandmarker(true),
+      () => token === session,
+      compatibility,
+    )
+    const model = await (cpuOnly ? loader.load() : createHandLandmarker())
     if (token !== session) {
       model.close()
       return
@@ -1038,7 +1044,7 @@ button.onclick = async () => {
     tracking = monitorSession({
       track,
       model,
-      fallback: cpuDetector,
+      fallback: loader.load,
       continuousGapMs: KEY_FRAME_GAP_MS,
       pause(reason) {
         cancelQuick()
@@ -1065,8 +1071,11 @@ button.onclick = async () => {
         lastSeen = performance.now()
         restartTracking.hidden = false
         restartTracking.disabled = false
-        restartTracking.textContent =
-          cpu || cpuOnly ? 'Restart tracking · CPU active' : 'Restart tracking on CPU'
+        restartTracking.textContent = loader.direct()
+          ? 'Restart tracking · CPU compatibility'
+          : cpu || cpuOnly
+            ? 'Restart tracking · CPU active'
+            : 'Restart tracking on CPU'
         quick.disabled = trial.disabled = false
         fit.disabled = instrument !== 'keys'
         status.textContent = 'Resuming hand tracking…'
@@ -1118,15 +1127,29 @@ button.onclick = async () => {
     })
   } catch (error) {
     if (token !== session) return
+    if (stage === 'hand tracking' && stream && !engine) {
+      clearTimeout(startupTimer)
+      button.textContent = 'Stop camera'
+      status.textContent =
+        'Camera on. Hand tracking failed to load. Stop the camera, check the local model files and try again.'
+      console.error(error)
+      return
+    }
     stop()
     status.textContent =
-      error instanceof DOMException && error.name === 'NotAllowedError'
-        ? 'Camera access denied. Allow it in your browser to try again.'
-        : error instanceof DOMException && error.name === 'NotReadableError'
-          ? 'Camera is busy. Close other camera apps or tabs and click Start camera.'
-          : error instanceof DOMException && error.name === 'NotFoundError'
-            ? 'No camera found. Reconnect it and click Start camera.'
-            : 'Camera or hand model unavailable. Click Start camera to retry.'
+      stage === 'camera playback'
+        ? 'Camera opened but video playback failed. Click Start camera to retry.'
+        : error instanceof DOMException && error.name === 'NotAllowedError'
+          ? 'Camera access denied. Allow it in your browser to try again.'
+          : error instanceof DOMException && error.name === 'NotReadableError'
+            ? 'Camera is busy. Close other camera apps or tabs and click Start camera.'
+            : error instanceof DOMException && error.name === 'NotFoundError'
+              ? 'No camera found. Reconnect it and click Start camera.'
+              : 'Failed during ' +
+                stage +
+                ' (' +
+                (error instanceof Error ? error.name : 'unknown error') +
+                '). Click Start camera to retry.'
     console.error(error)
   }
 }
