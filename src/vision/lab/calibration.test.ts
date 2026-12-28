@@ -77,3 +77,26 @@ it('fits the more compact hand and keeps all 15 key centers and hit zones aligne
   expect(fittedWidth(layout, 0.5)).toBe(100)
   expect(fittedWidth(layout, 0.07)).toBe(40)
 })
+
+it('fits a taller band to long fingers while preserving the default width model', () => {
+  const read = measureRest()
+  const h = pose(1)
+  TIPS.forEach(
+    (tip, i) =>
+      (h.hand.landmarks[tip] = { x: 0.35 + i * 0.04, y: [0.67, 0.5, 0.43, 0.52, 0.63][i], z: 0 }),
+  )
+  for (let i = 0; i < 40; i++) read(i / 20, [h])
+  const result = read(2, [h])
+  expect(result.keyHeight).toBeGreaterThan(28)
+  expect(result.center! - result.keyHeight! / 2).toBeLessThanOrEqual(43)
+  expect(result.center! + result.keyHeight! / 2).toBeGreaterThanOrEqual(77)
+  expect(result.span).toBeCloseTo(0.16)
+})
+it('fits a low tabletop hover inside the frame and uses a lighter tap', () => {
+  const read = measureRest(true)
+  for (let i = 0; i < 40; i++) read(i / 20, [pose(1, 0.84)])
+  const r = read(2, [pose(1, 0.84)])
+  expect(r.travel).toBe(18)
+  expect(r.center! + r.keyHeight! / 2).toBeLessThanOrEqual(100)
+  expect(r.center! - r.keyHeight! / 2).toBeGreaterThanOrEqual(0)
+})
