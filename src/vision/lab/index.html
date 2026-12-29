@@ -24,6 +24,10 @@
               <option value="sitar">Sitar</option>
               <option value="theremin">Theremin</option>
             </select>
+            <select id="sticks" aria-label="Drumsticks" hidden>
+              <option value="air">Virtual sticks</option>
+              <option value="color">Colored tips</option>
+            </select>
             <label id="sound-label" for="sound">Sound</label>
             <select id="sound">
               <option value="tone">Original tone</option>
@@ -54,7 +58,7 @@
             <canvas
               width="960"
               height="720"
-              aria-label="Mirrored hand tracking with fingertip markers"
+              aria-label="Mirrored instrument with contact markers"
             ></canvas>
             <div id="intro">
               <h1>Play with both hands</h1>
@@ -75,7 +79,7 @@
           </label>
           <p id="status" role="status">Camera off. Click a key to check your sound.</p>
           <button id="restart-tracking" hidden>Restart tracking on CPU</button>
-          <div class="row"><span>Hands</span><b id="hands">0 / 2</b></div>
+          <div class="row"><span id="hands-label">Hands</span><b id="hands">0 / 2</b></div>
           <div class="row"><span>Playing</span><b id="notes">—</b></div>
           <div id="air-tools" hidden>
             <div class="row"><span>Fingers mapped</span><b id="air-count">—</b></div>

@@ -9,11 +9,13 @@ import { degreeToMidi } from '../../contracts/instruments'
 import { DEFAULT_KEY, DEFAULT_SCALE } from '../../contracts/constants'
 import { resolveInstrumentLayout, type ResolvedInstrument } from '../layouts'
 import { expired, type VisionFrame } from '../hands'
+import { KEY_FRAME_GAP_MS } from '../gestures/keys'
+import { contact, type Contact, type Point } from './technique'
 
 export const PAD_TOP = 0.48
 export const PAD_BOTTOM = 0.8
 export const FRET_COUNT = 7
-type Point = { x: number; y: number }
+const maxGap = KEY_FRAME_GAP_MS / 1000
 type Sample = Point & { time: number }
 type TrackState = {
   last: Sample
@@ -50,8 +52,14 @@ export function playableLayout(id: PlayableInstrumentId, chord = 0): LabLayout {
       ...l,
       lines: l.lines.map((line, i) => ({
         ...line,
-        x0: 0.04 + (i * 0.92) / l.lines.length,
-        x1: 0.04 + ((i + 1) * 0.92) / l.lines.length,
+        x0:
+          id === 'tabla'
+            ? [0.04, 0.255, 0.53, 0.673, 0.817][i]
+            : 0.04 + (i * 0.92) / l.lines.length,
+        x1:
+          id === 'tabla'
+            ? [0.255, 0.47, 0.673, 0.817, 0.96][i]
+            : 0.04 + ((i + 1) * 0.92) / l.lines.length,
         y: 0.64,
       })),
     }
@@ -65,21 +73,27 @@ export function playableLayout(id: PlayableInstrumentId, chord = 0): LabLayout {
   if (id === 'guitar')
     return {
       ...l,
-      lines: l.lines.map((r, i) => ({ ...r, x0: 0.52, x1: 0.96, y: 0.34 + i * 0.07 })),
-      rects: l.rects.map((r) => ({ ...r, x0: 0.04, x1: 0.4 })),
+      lines: l.lines.map((r, i) => ({ ...r, x0: 0.52, x1: 0.96, y: 0.405 + i * 0.046 })),
+      rects: l.rects.map((r, i) => ({ ...r, label: ['C', 'F', 'G', 'Am'][i], x0: 0.04, x1: 0.4 })),
     }
   return l
 }
 
 // Spatial roles avoid requiring a particular MediaPipe handedness label.
-export function spatialFrame(frame: VisionFrame): VisionFrame {
-  const tracks = (frame.tracks ?? []).map((t) => ({
-    ...t,
-    hand: {
-      ...t.hand,
-      handedness: t.hand.landmarks[8].x < 0.5 ? ('Left' as const) : ('Right' as const),
-    },
-  }))
+export function spatialFrame(frame: VisionFrame, instrument?: PlayableInstrumentId): VisionFrame {
+  const tracks = (frame.tracks ?? []).map((t) => {
+    const p = instrument ? contact(t, instrument) : t.hand.landmarks[8]
+    const landmarks = [...t.hand.landmarks]
+    landmarks[8] = { ...landmarks[8], x: p.x, y: p.y }
+    return {
+      ...t,
+      hand: {
+        ...t.hand,
+        landmarks,
+        handedness: p.x < 0.5 ? ('Left' as const) : ('Right' as const),
+      },
+    }
+  })
   // Only one hand controls each side, prefer the one farther inside its half.
   const sorted = [...tracks].sort(
     (a, b) => Math.abs(b.hand.landmarks[8].x - 0.5) - Math.abs(a.hand.landmarks[8].x - 0.5),
@@ -95,7 +109,7 @@ export function spatialFrame(frame: VisionFrame): VisionFrame {
 
 export function createPlayable(events: Events) {
   const states = new Map<number, TrackState>()
-  let active: { id: string; note: number; hand: number; time: number } | undefined
+  let active: { id: string; note: number; hand: number; time: number; fretY?: number } | undefined
   let departing: number | undefined
   let volume = 0.8
   let lastInstrument: PlayableInstrumentId | undefined
@@ -122,17 +136,103 @@ export function createPlayable(events: Events) {
     events.emitNote({ id, note, time, velocity, instrument, source: 'gesture' })
     return id
   }
+  // A slow camera can still see a complete stroke. Only join adjacent
+  // observations from the same track. Never bridge an actual missing frame.
+  function prepare(layout: ResolvedInstrument, time: number, ids: number[]) {
+    if (lastInstrument !== layout.id) {
+      reset(time)
+      lastInstrument = layout.id
+    }
+    for (const [id, state] of states)
+      if (!ids.includes(id) || time - state.last.time > maxGap + 1e-9) states.delete(id)
+  }
+  function advance(id: number, sample: Sample) {
+    const state = states.get(id)
+    if (!state) {
+      states.set(id, {
+        last: sample,
+        anchor: sample,
+        locked: false,
+        bottom: sample.y,
+        sides: new Map(),
+      })
+      return
+    }
+    const previous = state.last
+    if (sample.time <= previous.time) return
+    state.last = sample
+    return { state, previous }
+  }
+  function strike(time: number, contacts: Contact[], layout: ResolvedInstrument) {
+    prepare(
+      layout,
+      time,
+      contacts.map((c) => c.id),
+    )
+    for (const p of contacts) {
+      const sample = { x: p.x, y: p.y, time }
+      const step = advance(p.id, sample)
+      if (!step) continue
+      const { state, previous } = step
+      if (state.locked) {
+        state.bottom = Math.max(state.bottom, p.y)
+        if (state.bottom - p.y >= 0.025) {
+          state.locked = false
+          state.anchor = sample
+        }
+        continue
+      }
+      // A fresh attack after holding still should use its own speed.
+      if (time - state.anchor.time > maxGap || previous.y <= state.anchor.y + 0.004)
+        state.anchor = previous
+      if (p.y <= state.anchor.y) state.anchor = sample
+      const travel = p.y - state.anchor.y
+      const speed = travel / Math.max(0.001, time - state.anchor.time)
+      if (
+        travel < 0.027 ||
+        speed < 0.19 ||
+        p.y <= previous.y ||
+        p.y < PAD_TOP ||
+        previous.y > PAD_BOTTOM
+      )
+        continue
+      // A fast stick may pass the whole drum between two camera frames.
+      const ratio = Math.min(1, Math.max(0, (PAD_TOP - previous.y) / (p.y - previous.y)))
+      const x = p.y <= PAD_BOTTOM ? p.x : previous.x + (p.x - previous.x) * ratio
+      if (Math.abs(p.x - state.anchor.x) > travel * 1.15 + 0.014) {
+        state.anchor = sample
+        continue
+      }
+      const pad = layout.lines.find((l) => x >= l.x0 && x < l.x1)
+      if (pad?.resolvedNote === undefined) continue
+      start(layout.id, pad.resolvedNote, time, Math.min(1, 0.35 + 0.38 * speed + 1.3 * travel))
+      state.locked = true
+      state.bottom = p.y
+    }
+  }
   return {
     reset,
+    sticks(time: number, points: Contact[], layout: ResolvedInstrument) {
+      if (layout.id === 'drumkit') strike(time, points, layout)
+    },
     push(frame: VisionFrame, layout: ResolvedInstrument) {
-      if (lastInstrument !== layout.id) {
-        reset(frame.time)
-        lastInstrument = layout.id
+      const time = frame.time
+      if (layout.gesture === 'strike') {
+        if (layout.id !== 'keys')
+          strike(
+            time,
+            (frame.tracks ?? []).map((t) => contact(t, layout.id)),
+            layout,
+          )
+        return
       }
-      const time = frame.time,
-        tracks = frame.tracks ?? []
-      for (const [id, state] of states) if (expired(time, state.last.time)) states.delete(id)
-      const side = spatialFrame(frame)
+      const side = spatialFrame(frame, layout.id)
+      const tracks = side.tracks ?? []
+      prepare(
+        layout,
+        time,
+        tracks.map((t) => t.id),
+      )
       const right = side.hands.find((h) => h.handedness === 'Right')
       const left = side.hands.find((h) => h.handedness === 'Left')
       const rightTrack = right && tracks.find((t) => t.hand.landmarks === right.landmarks)
@@ -166,7 +266,14 @@ export function createPlayable(events: Events) {
           events.emitBend({
             instrument: 'theremin',
             noteId: active.id,
-            semitones: -12 + 24 * clamp((pitchRect.y1 - p.y) / (pitchRect.y1 - pitchRect.y0)),
+            // Approach the right antenna for higher pitch. Height gives fine control.
+            semitones:
+              -12 +
+              24 *
+                clamp(
+                  (0.88 * (p.x - pitchRect.x0)) / (pitchRect.x1 - pitchRect.x0) +
+                    (0.12 * (pitchRect.y1 - p.y)) / (pitchRect.y1 - pitchRect.y0),
+                ),
             time,
           })
         } else if (active && (right || expired(time, active.time))) off(time)
@@ -181,7 +288,10 @@ export function createPlayable(events: Events) {
           if (p.x < 0.5 || p.x > 0.98 || p.y < 0.18 || p.y > 0.94) off(time)
           else if (selectedFret !== undefined) {
             // The audio monitor glides between exact fret pitches.
-            const pitch = fretNote(selectedFret)
+            const y = left!.landmarks[8].y
+            active.fretY ??= y
+            const pull = 2 * clamp((y - active.fretY - 0.018) / 0.13)
+            const pitch = fretNote(selectedFret) + pull
             events.emitBend({
               instrument: 'sitar',
               noteId: active.id,
@@ -194,47 +304,10 @@ export function createPlayable(events: Events) {
       for (const { id, hand } of tracks) {
         const p = hand.landmarks[8],
           sample = { x: p.x, y: p.y, time }
-        const state = states.get(id)
-        if (!state) {
-          states.set(id, {
-            last: sample,
-            anchor: sample,
-            locked: false,
-            bottom: p.y,
-            sides: new Map(),
-          })
-          continue
-        }
-        const previous = state.last
-        state.last = sample
-        if (time <= previous.time) continue
-        if (layout.id === 'tabla' || layout.id === 'drumkit') {
-          if (state.locked) {
-            state.bottom = Math.max(state.bottom, p.y)
-            if (state.bottom - p.y >= 0.025) {
-              state.locked = false
-              state.anchor = sample
-            }
-            continue
-          }
-          if (time - state.anchor.time > 0.18) state.anchor = previous
-          if (p.y < state.anchor.y) state.anchor = sample
-          const travel = p.y - state.anchor.y
-          const pad = layout.lines.find((l) => p.x >= l.x0 && p.x < l.x1)
-          if (
-            pad?.resolvedNote !== undefined &&
-            p.y >= PAD_TOP &&
-            p.y <= PAD_BOTTOM &&
-            travel >= 0.027 &&
-            p.y > previous.y
-          ) {
-            start(layout.id, pad.resolvedNote, time, Math.min(1, 0.42 + travel * 5))
-            state.locked = true
-            state.bottom = p.y
-          }
-          continue
-        }
-        if (!rightTrack || id !== rightTrack.id) {
+        const step = advance(id, sample)
+        if (!step) continue
+        const { state, previous } = step
+        if (!rightTrack || id !== rightTrack.id || previous.x < 0.5) {
           state.sides.clear()
           continue
         }
@@ -242,7 +315,10 @@ export function createPlayable(events: Events) {
         // jitter at a line from replaying it. Slow deliberate sweeps work too.
         const crossings: { index: number; ratio: number }[] = []
         for (const [index, line] of layout.lines.entries()) {
-          const last = state.sides.get(line.id) ?? (previous.y < line.y ? 1 : -1)
+          const last =
+            state.sides.get(line.id) ??
+            (Math.abs(previous.y - line.y) < 0.013 ? 0 : previous.y < line.y ? 1 : -1)
+          state.sides.set(line.id, last)
           const down = previous.y < line.y && p.y >= line.y && last === 1
           const up = previous.y > line.y && p.y <= line.y && last === -1
           if (down || up) {
@@ -257,14 +333,29 @@ export function createPlayable(events: Events) {
           if (p.y > line.y + 0.018) state.sides.set(line.id, -1)
         }
         crossings.sort((a, b) => a.ratio - b.ratio)
-        for (const { index } of crossings) {
+        for (const { index, ratio } of crossings) {
           if (layout.id === 'guitar') {
             const note = layout.lines[index].resolvedNote
-            if (note !== undefined) start('guitar', note, time, 0.65)
+            if (note !== undefined) {
+              const speed = Math.abs(p.y - previous.y) / (time - previous.time)
+              start(
+                'guitar',
+                note,
+                previous.time + ratio * (time - previous.time),
+                Math.min(0.92, 0.43 + 0.22 * speed),
+              )
+            }
           } else if (layout.id === 'sitar') {
             off(time)
             const note = fretNote(selectedFret ?? -1)
-            active = { id: start('sitar', note, time, 0.75), note, hand: id, time }
+            const speed = Math.abs(p.y - previous.y) / (time - previous.time)
+            active = {
+              id: start('sitar', note, time, Math.min(1, 0.48 + 0.25 * speed)),
+              note,
+              hand: id,
+              time,
+              fretY: selectedFret === undefined ? undefined : left?.landmarks[8].y,
+            }
           }
         }
       }

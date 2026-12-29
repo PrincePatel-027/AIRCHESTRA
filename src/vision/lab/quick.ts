@@ -7,8 +7,8 @@ export function quickCheck(instrument: PlayableInstrumentId, targets: Step[]) {
   const steps =
     instrument === 'theremin'
       ? [
-          { value: 0, label: 'Move your right index up and down. Does the pitch change?' },
-          { value: 1, label: 'Move your left index up and down. Does the volume change?' },
+          { value: 0, label: 'Move toward the right antenna. Does the pitch rise?' },
+          { value: 1, label: 'Lift your left hand. Does the volume rise?' },
           { value: 2, label: 'Leave the pitch area. Does the sound stop?' },
         ]
       : targets
@@ -57,7 +57,9 @@ export function quickCheck(instrument: PlayableInstrumentId, targets: Step[]) {
               ? step.label
               : instrument === 'sitar'
                 ? 'Pluck once — ' + step.label
-                : 'Tap ' + step.label + ' with your index finger'
+                : instrument === 'tabla'
+                  ? 'Strike ' + step.label + ' with your hand'
+                  : 'Strike ' + step.label + ' with a stick tip'
       return {
         done: false,
         manual,

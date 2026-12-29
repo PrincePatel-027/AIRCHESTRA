@@ -188,3 +188,105 @@ it('does not retrigger a held theremin when an occupied pitch area gets a new tr
   push(0.38, hand(3, 0.73, 0.49))
   expect(h.notes).toHaveLength(2)
 })
+
+describe('instrument gestures on a slow camera', () => {
+  function at(h: ReturnType<typeof harness>, time: number, ...tracks: TrackedHand[]) {
+    h.p.push(
+      { time, tracks, hands: tracks.map((t) => t.hand), timeSource: 'captureTime' },
+      h.layout,
+    )
+  }
+
+  it('plays Ge and Na together at 9 FPS with no raised index fingers', () => {
+    const h = harness('tabla')
+    const down = (id: number, x: number) => {
+      const t = hand(id, x, 0.64)
+      t.hand.landmarks[8].y = 0.55
+      return t
+    }
+    at(h, 0, hand(1, 0.17, 0.55), hand(2, 0.9, 0.55))
+    at(h, 1 / 9, down(1, 0.17), down(2, 0.9))
+    at(h, 2 / 9, down(1, 0.17), down(2, 0.9))
+    expect(h.notes.map((n) => n.note)).toEqual([63, 60])
+  })
+
+  it('ignores index noise, then plays a gentle finger stroke across two frames', () => {
+    const h = harness('tabla')
+    const jitter = hand(1, 0.17, 0.55)
+    jitter.hand.landmarks[8].y = 0.65
+    at(h, 0, hand(1, 0.17, 0.55))
+    at(h, 1 / 9, jitter)
+    at(h, 2 / 9, hand(1, 0.17, 0.55))
+    expect(h.notes).toEqual([])
+    at(h, 3 / 9, hand(1, 0.17, 0.574))
+    at(h, 4 / 9, hand(1, 0.17, 0.598))
+    expect(h.notes).toHaveLength(1)
+  })
+
+  it('plays a virtual stick flick around a stationary grip and keeps the other stick still', () => {
+    const h = harness('drumkit')
+    const grip = (wrist: number) => {
+      const t = hand(1, 0.44, 0.55)
+      t.hand.landmarks[0].y = wrist
+      return t
+    }
+    at(h, 0, grip(0.65), hand(2, 0.73, 0.56))
+    at(h, 0.125, grip(0.5), hand(2, 0.73, 0.56))
+    expect(h.notes.map((n) => n.note)).toEqual([38])
+  })
+
+  it('does not connect strokes across a lost hand or long camera pause', () => {
+    for (const instrument of ['tabla', 'drumkit', 'sitar', 'guitar'] as const) {
+      const h = harness(instrument)
+      at(h, 0, hand(1, 0.72, 0.36))
+      at(h, 0.04)
+      at(h, 0.08, hand(1, 0.72, 0.75))
+      at(h, 0.68, hand(1, 0.72, 0.36))
+      at(h, 1.3, hand(1, 0.72, 0.75))
+      expect(h.notes).toEqual([])
+    }
+  })
+
+  it('strums a pick grip in time order with the index fingertip still at 8 FPS', () => {
+    const h = harness('guitar')
+    const pick = (y: number) => {
+      const t = hand(1, 0.7, y)
+      t.hand.landmarks[8].y = 0.42
+      return t
+    }
+    at(h, 0, pick(0.35))
+    at(h, 0.125, pick(0.69))
+    at(h, 0.25, pick(0.35))
+    const notes = h.layout.lines.map((l) => l.resolvedNote)
+    expect(h.notes.map((n) => n.note)).toEqual([...notes, ...notes.reverse()])
+    expect(h.notes.slice(1).every((n, i) => n.time > h.notes[i].time)).toBe(true)
+  })
+
+  it('ignores settling on a string and crossing over from the chord hand', () => {
+    const h = harness('guitar')
+    h.push(hand(1, 0.8, 0.401))
+    h.push(hand(1, 0.8, 0.408))
+    h.push(hand(1, 0.8, 0.401))
+    h.push()
+    h.push(hand(1, 0.3, 0.33))
+    h.push(hand(1, 0.83, 0.72))
+    expect(h.notes).toEqual([])
+  })
+
+  it('bends a single sitar fret when pulled down and returns on release', () => {
+    const h = harness('sitar')
+    h.push(hand(1, 0.18, 0.32), hand(2, 0.75, 0.51))
+    for (const y of [0.32, 0.47, 0.32]) h.push(hand(1, 0.18, y), hand(2, 0.75, 0.63))
+    expect(h.notes).toHaveLength(1)
+    expect(h.bends.map((e) => e.semitones)).toEqual([2, 0])
+  })
+
+  it('raises theremin pitch toward the antenna at constant hand height', () => {
+    const h = harness('theremin')
+    h.push(hand(1, 0.21, 0.7), hand(2, 0.55, 0.42))
+    h.push(hand(1, 0.21, 0.7), hand(2, 0.9, 0.42))
+    expect(h.notes).toHaveLength(1)
+    expect(h.bends[1].semitones - h.bends[0].semitones).toBeGreaterThan(12)
+    expect(h.controls[1].value).toBe(h.controls[0].value)
+  })
+})
