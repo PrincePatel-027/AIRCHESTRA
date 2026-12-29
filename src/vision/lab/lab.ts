@@ -4,7 +4,7 @@ import { palmKeys, type Aim } from './palm'
 import { contactKeys } from './contact'
 import { flatCamera, flatTaps } from './flat'
 import { openCamera, cpuLoader } from './startup'
-import { cpuDetector } from './detector'
+import { cpuDetector, directDetector } from './detector'
 import { quickCheck } from './quick'
 import { DEFAULT_KEY, DEFAULT_SCALE, SAMPLE_RATE } from '../../contracts/constants'
 import { createPlayable, playableLayout, spatialFrame, fretNote, FRET_COUNT } from './playable'
@@ -25,7 +25,6 @@ import { createLabChecks } from './checks'
 import { createTrackingReadout, type TrackingReadout } from './tracking'
 import { drawHands } from './overlay'
 import { KEY_FRAME_GAP_MS, BAND_HALF_HEIGHT, croppedHand, type FingerView } from '../gestures/keys'
-import { createHandLandmarker } from '../landmarker'
 import { resolveInstrumentLayout } from '../layouts'
 import { TRACK_RESET_MS } from '../hands'
 import { monitorSession } from './session'
@@ -1234,12 +1233,12 @@ button.onclick = async () => {
     const compatibility = params.get('compat') === '1'
     const cpuOnly = compatibility || params.get('cpu') === '1'
     const loader = cpuLoader(
-      cpuDetector,
-      () => createHandLandmarker(true),
+      () => cpuDetector(isAir),
+      () => directDetector(true, isAir),
       () => token === session,
       compatibility,
     )
-    const model = await (cpuOnly ? loader.load() : createHandLandmarker())
+    const model = await (cpuOnly ? loader.load() : directDetector(false, isAir))
     if (token !== session) {
       model.close()
       return
