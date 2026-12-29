@@ -86,6 +86,18 @@ canvas {
   text-align: center;
   pointer-events: none;
 }
+#intro.band {
+  top: 3%;
+}
+#intro.band p {
+  display: none;
+}
+#intro.band h1 {
+  font-size: clamp(14px, 2.4vw, 28px);
+}
+#stage.sample {
+  cursor: crosshair;
+}
 h1 {
   font-size: clamp(20px, 3vw, 42px);
   letter-spacing: -0.04em;

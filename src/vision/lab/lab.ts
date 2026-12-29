@@ -23,6 +23,9 @@ import {
 import { createTrialMachine, INTENDED_TAPS, type TrialCounts } from './trial'
 import { createLabChecks } from './checks'
 import { createTrackingReadout, type TrackingReadout } from './tracking'
+import { drawBand } from './band'
+import { contact as playingPoint, type Contact } from './technique'
+import { stickCamera } from './sticks'
 import { drawHands } from './overlay'
 import { KEY_FRAME_GAP_MS, BAND_HALF_HEIGHT, croppedHand, type FingerView } from '../gestures/keys'
 import { resolveInstrumentLayout } from '../layouts'
@@ -134,6 +137,10 @@ let next = 0
 let session = 0
 
 const sound = get<HTMLSelectElement>('sound')
+const sticks = get<HTMLSelectElement>('sticks')
+const markers = stickCamera(video)
+const realSticks = () => instrument === 'drumkit' && sticks.value === 'color'
+let missedColor = false
 const instrumentPicker = get<HTMLSelectElement>('instrument')
 const fit = get<HTMLButtonElement>('fit')
 const trial = get<HTMLButtonElement>('trial')
@@ -213,7 +220,7 @@ const audioNow = () => audio?.currentTime ?? 0
 function targetName(note: number, selected: PlayableInstrumentId = instrument) {
   if (selected === 'keys') return nameOf(note)
   if (selected === 'guitar') {
-    const guitar = resolveInstrumentLayout(selected, DEFAULT_KEY, DEFAULT_SCALE, false)
+    const guitar = playableLayout(selected)
     return 'Chord ' + (guitar.rects.find((rect) => rect.degree === note)?.label ?? String(note))
   }
   if (selected === 'sitar') {
@@ -278,6 +285,7 @@ function renderTrial(note?: string) {
   posture.disabled = pending || running || !!measuring
   target.disabled = pending || running
   instrumentPicker.disabled = pending || running || measuring !== undefined
+  sticks.disabled = instrumentPicker.disabled
   reportButton.disabled = !tapTrial.report()
   if (note !== undefined) {
     get('result').textContent = note
@@ -551,12 +559,22 @@ function playStrike(
     : snare
       ? 0.16
       : selected === 'tabla'
-        ? bass
-          ? 0.28
-          : 0.16
+        ? note === 63
+          ? 0.48
+          : note === 61
+            ? 0.44
+            : note === 60
+              ? 0.22
+              : 0.105
         : 0.23
   const end = start + duration
-  tone.type = selected === 'tabla' ? 'triangle' : 'sine'
+  // Open strokes ring. Closed strokes have a short, brighter attack.
+  if (selected === 'tabla') {
+    const partials = bass ? [0, 1, 0.47, 0.24, 0.06] : [0, 0.72, 1, 0.34, 0.29, 0.14]
+    tone.setPeriodicWave(
+      ctx.createPeriodicWave(new Float32Array(partials.length), new Float32Array(partials)),
+    )
+  } else tone.type = 'sine'
   const freq =
     selected === 'tabla'
       ? bass
@@ -567,7 +585,10 @@ function playStrike(
         : note === 38
           ? 170
           : 100 + (note - 43) * 15
-  tone.frequency.setValueAtTime(freq * (bass || note === 36 ? 2.4 : 1.25), start)
+  tone.frequency.setValueAtTime(
+    freq * (note === 36 ? 2.4 : bass ? 1.45 : selected === 'tabla' ? 1.04 : 1.25),
+    start,
+  )
   tone.frequency.exponentialRampToValueAtTime(freq, start + 0.055)
   gain.gain.setValueAtTime(0.0001, start)
   gain.gain.linearRampToValueAtTime(
@@ -615,12 +636,14 @@ function stopStrike(id: string, time: number) {
   voice.tone.stop(now + 0.025)
   finishStrike(id, time, true)
 }
+// Adjacent strings crossed within a single camera frame still sound in order.
+let strumIndex = 0
 function playGuitar(id: string, note: number, velocity: number) {
   const ctx = audio!
   const tone = ctx.createOscillator()
   const gain = ctx.createGain()
-  const start = ctx.currentTime
-  const end = start + 0.32
+  const start = ctx.currentTime + 0.006 * strumIndex++
+  const end = start + 0.72
   tone.setPeriodicWave(
     ctx.createPeriodicWave(
       new Float32Array(7),
@@ -629,7 +652,7 @@ function playGuitar(id: string, note: number, velocity: number) {
   )
   tone.frequency.value = 440 * 2 ** ((note - 69) / 12)
   gain.gain.setValueAtTime(0.0001, start)
-  gain.gain.linearRampToValueAtTime(0.07 * velocity, start + 0.003)
+  gain.gain.linearRampToValueAtTime(0.065 * velocity, start + 0.003)
   gain.gain.exponentialRampToValueAtTime(0.0001, end)
   tone.connect(gain).connect(ctx.destination)
   strikeVoices.set(id, { tone, gain, note })
@@ -765,40 +788,64 @@ function populateTargets() {
   target.selectedIndex =
     instrument === 'guitar' || instrument === 'theremin' ? 0 : Math.floor(target.options.length / 2)
 }
+function drawIdle() {
+  if (instrument === 'keys') drawHands(g, [])
+  else drawBand(g, layout, labChecks.state(), [], new Set())
+}
 function applyInstrument(selected: LabInstrumentId) {
   resetGestures()
   for (const id of [...voices.keys()]) release(id)
   for (const id of [...strikeVoices.keys()]) stopStrike(id, audioNow())
   for (const id of [...sustainedVoices.keys()]) stopSustained(id, audioNow())
   instrument = selected
+  markers.clear()
+  missedColor = false
+  sticks.hidden = selected !== 'drumkit'
+  get('hands-label').textContent = realSticks() ? 'Tips' : 'Hands'
+  get('stage').classList.toggle('sample', realSticks())
+  get('intro').classList.toggle('band', selected !== 'keys')
   thereminVolume = 0.8
-  labChecks.select(selected)
   layout = selected === 'keys' ? keysLayout : playableLayout(selected)
+  labChecks.select(selected, selected === 'guitar' ? layout.rects[0].label : undefined)
   instrumentPicker.value = selected
-  hint =
-    selected === 'keys'
-      ? settings.tabletop
-        ? 'Auto-fit · Hover for two seconds with all fingertips visible. Tap down to play and lift to release.'
-        : 'Rest over the keys, then bend to play. Slide a bent finger to change notes. Lift to release.'
-      : selected === 'tabla' || selected === 'drumkit'
-        ? 'Hover an index fingertip over any colored pad. Tap downward inside it, then lift slightly. Either hand works.'
-        : selected === 'guitar'
-          ? 'Hold a chord on the left. Sweep your other index finger across all six strings on the right.'
-          : selected === 'sitar'
-            ? 'Choose a fret on the left or leave it open. Cross the line on the right to pluck. Move out to stop.'
-            : 'Enter the right-hand pitch area with your index fingertip. Move up for higher pitch. The left area adjusts volume. Move out to stop.'
-  get('extra').textContent =
-    selected === 'keys'
-      ? settings.tabletop
-        ? 'Only fingertips visible? Enable Fingertips only, hover with all five tips in view, then tap one finger at a time. Use Fit to hands after moving.'
-        : 'Play a chord with both hands. Lift one finger at a time, then tap one key twice.'
-      : selected === 'guitar'
-        ? 'Change chords and strum upwards.'
-        : selected === 'sitar'
-          ? 'Slide a held fret to bend the note.'
-          : selected === 'theremin'
-            ? 'Hold a steady pitch while changing volume.'
-            : 'Hit two different pads together, then repeat one pad twice.'
+  const guideText = {
+    keys: settings.tabletop
+      ? [
+          'Auto-fit · Hover for two seconds with all fingertips visible. Tap down to play and lift to release.',
+          'Only fingertips visible? Enable Fingertips only, hover with all five tips in view, then tap one finger at a time. Use Fit to hands after moving.',
+        ]
+      : [
+          'Rest over the keys, then bend to play. Slide a bent finger to change notes. Lift to release.',
+          'Play a chord with both hands. Lift one finger at a time, then tap one key twice.',
+        ],
+    tabla: [
+      'Strike either drum with your fingers or palm. Lift your hand to repeat.',
+      'Try Ge on the left and Na on the right together for Dha. Strike faster for a louder sound.',
+    ],
+    drumkit: realSticks()
+      ? [
+          'Click a bright stick tip in the video to choose its color. Strike down and rebound.',
+          'Mark one or two pen or stick tips with the same bright tape. Choose a color missing from your background. Click again to resample.',
+        ]
+      : [
+          'Hold an imaginary stick in each hand. Flick your wrists down, then rebound.',
+          'Aim the mint tip at a drum or cymbal. For real sticks or pens, switch to Colored tips.',
+        ],
+    guitar: [
+      'Choose a chord with your hand on the left. Strum up and down with your other hand.',
+      'Hold an imaginary pick between thumb and finger. Cross just a few strings for a lighter strum. The last chord stays selected.',
+    ],
+    sitar: [
+      'Hold a fret with your left index finger. Pluck across the string with your right index finger.',
+      'Pull down on a held fret to bend the note. Pluck without fretting for an open string. Move your right hand away to stop.',
+    ],
+    theremin: [
+      'Move toward the right antenna for higher pitch. Lift your left hand for more volume.',
+      'Keep the right hand steady and lower the left hand toward the loop. Leave the pitch area to stop.',
+    ],
+  }[selected]
+  hint = guideText[0]
+  get('extra').textContent = guideText[1]
   if (isFlat()) {
     hint =
       'Rest flat over the keys. Lift one finger until the key turns mint, then tap back down to sound it.'
@@ -847,7 +894,9 @@ function applyInstrument(selected: LabInstrumentId) {
             ? 'Hold a fret and pluck'
             : selected === 'theremin'
               ? 'Shape pitch and volume'
-              : 'Strike the visible pads'
+              : selected === 'tabla'
+                ? 'Play with both hands'
+                : 'Strike and rebound'
   if (!tapTrial.report() && tapTrial.phase() === 'idle')
     get('result').textContent =
       selected === 'keys'
@@ -867,23 +916,28 @@ function applyInstrument(selected: LabInstrumentId) {
           : settings.tabletop
             ? 'Tap down toward the desk. Lift to release.'
             : 'Bend a finger inside the keyboard. Lift to release.'
-        : selected === 'guitar'
-          ? 'Select a chord with the left hand and strum with the right.'
-          : selected === 'sitar'
-            ? 'Hold a fret with the left hand and pluck with the right.'
-            : selected === 'theremin'
-              ? 'Right hand controls pitch; left hand controls volume.'
-              : 'Move an index fingertip down through a visible pad.'
-  drawHands(
-    g,
-    [],
-    undefined,
-    selected === 'keys' ? undefined : layout,
-    selected === 'keys' ? undefined : labChecks.state(),
-  )
+        : hint
+  else if (!stream)
+    status.textContent =
+      selected === 'keys'
+        ? 'Camera off. Click a key to check your sound.'
+        : 'Start the camera to play.'
+  drawIdle()
   refresh()
   renderInstrumentState()
   renderTrial()
+}
+sticks.onchange = () => {
+  if (instrument === 'drumkit') applyInstrument('drumkit')
+}
+get('stage').onclick = (event) => {
+  if (!engine || !realSticks() || video.readyState < 2) return
+  const rect = video.getBoundingClientRect()
+  playable?.reset(audioNow())
+  missedColor = !markers.choose({
+    x: (event.clientX - rect.left) / rect.width,
+    y: (event.clientY - rect.top) / rect.height,
+  })
 }
 instrumentPicker.onchange = () => applyInstrument(instrumentPicker.value as LabInstrumentId)
 applyInstrument('keys')
@@ -1009,10 +1063,10 @@ horizontal.oninput =
     calibrate
 calibrate()
 
-function observeTrial(frame: VisionFrame, pressed: boolean) {
+function observeTrial(frame: VisionFrame, pressed: boolean, hands = frame.hands.length) {
   const phase = tapTrial.phase()
   if (phase !== 'preparing' && phase !== 'ready') return
-  if (tapTrial.observe(frame.time, { hands: frame.hands.length, pressed }) === 'ready') {
+  if (tapTrial.observe(frame.time, { hands, pressed }) === 'ready') {
     labChecks.begin(instrument)
     if (!tapTrial.start(frame.time, instrument === 'keys' ? voices.keys() : [])) labChecks.end()
   }
@@ -1024,7 +1078,7 @@ function instrumentEngaged(frame: VisionFrame) {
   if (layout.id === 'sitar') return sustainedVoices.size > 0
   return (
     (frame.tracks ?? []).some((t) => {
-      const p = t.hand.landmarks[8]
+      const p = playingPoint(t, instrument)
       return (
         p.x >= 0.5 &&
         layout.lines.some((l) => p.x >= l.x0 && p.x < l.x1 && Math.abs(p.y - l.y) < 0.018)
@@ -1088,26 +1142,29 @@ function drawKeys(frame: VisionFrame, view: FingerView[]) {
   )
   drawHands(g, frame.tracks ?? [], view)
 }
-function drawInstrument(frame: VisionFrame) {
-  status.textContent = frame.hands.length
-    ? instrument === 'guitar'
-      ? 'Select a chord with the left hand and strum with the right.'
-      : instrument === 'sitar'
-        ? 'Hold a fret with the left hand and pluck with the right.'
-        : instrument === 'theremin'
-          ? 'Right hand controls pitch; left hand controls volume.'
-          : 'Move an index fingertip down through a visible pad.'
-    : instrument === 'theremin'
-      ? 'Show the pitch hand, or both hands for pitch and volume.'
-      : 'Show one or both index fingers.'
-  observeTrial(frame, instrumentEngaged(frame))
+function drawInstrument(
+  frame: VisionFrame,
+  contacts: Contact[] = (frame.tracks ?? []).map((t) => playingPoint(t, instrument)),
+) {
+  const message = realSticks()
+    ? !markers.ready()
+      ? missedColor
+        ? 'Choose a brighter, more saturated part of the tip.'
+        : 'Click a colored tip in the video.'
+      : contacts.length
+        ? 'Following the colored tips.'
+        : 'Color selected. Bring the tips into view or click to resample.'
+    : contacts.length
+      ? 'The mint rings show where you play.'
+      : 'Bring your hands into view.'
+  if (status.textContent !== message) status.textContent = message
+  observeTrial(frame, instrumentEngaged(frame), contacts.length)
   renderInstrumentState()
-  drawHands(
+  drawBand(
     g,
-    frame.tracks ?? [],
-    undefined,
     layout,
     labChecks.state(),
+    contacts,
     new Set([...strikeVoices.values()].map((v) => v.note)),
     check?.view().target,
   )
@@ -1135,6 +1192,8 @@ function renderTracking(readout: TrackingReadout) {
 }
 let startupTimer: number | undefined
 function stop(reason = 'camera stopped') {
+  markers.clear()
+  missedColor = false
   clearTimeout(startupTimer)
   cancelQuick()
   if (tapTrial.phase() === 'running') labChecks.end()
@@ -1167,7 +1226,7 @@ function stop(reason = 'camera stopped') {
   for (const id of [...strikeVoices.keys()]) stopStrike(id, audioNow())
   for (const id of [...sustainedVoices.keys()]) stopSustained(id, audioNow())
   trackingReadout.reset()
-  drawHands(g, [], undefined, instrument === 'keys' ? undefined : layout)
+  drawIdle()
   get('intro').hidden = false
   get('slow').hidden = true
   get('rates').hidden = true
@@ -1346,7 +1405,7 @@ button.onclick = async () => {
     tracking = monitorSession({
       track,
       model,
-      motionOnly: () => isFlat() && !measuring,
+      motionOnly: () => realSticks() || (isFlat() && !measuring),
       fallback: loader.load,
       continuousGapMs: KEY_FRAME_GAP_MS,
       onRecordedFrame: panel.record,
@@ -1368,7 +1427,7 @@ button.onclick = async () => {
         get('hands').textContent = '0 / 2'
         get('track-ids').textContent = '—'
         get('fps').textContent = '—'
-        drawHands(g, [], undefined, instrument === 'keys' ? undefined : layout)
+        drawIdle()
         status.textContent = 'Tracking paused · ' + reason + '.'
         if (reason === 'camera muted')
           status.textContent = 'Camera muted. Unmute it or stop and start the camera.'
@@ -1409,6 +1468,17 @@ button.onclick = async () => {
         frameGap = frame.time - previousFrame
         previousFrame = frame.time
         const trackedFrame = { ...frame, tracks }
+        if (realSticks()) {
+          const processing = performance.now()
+          const points = markers.read()
+          motionMs += performance.now() - processing
+          motionCount++
+          const label = points.length + ' / 2'
+          if (get('hands').textContent !== label) get('hands').textContent = label
+          playable?.sticks(frame.time, points, layout)
+          drawInstrument(trackedFrame, points)
+          return
+        }
         if (isFlat() && !measuring) {
           const processing = performance.now()
           const raised = taps!.push(
@@ -1464,13 +1534,14 @@ button.onclick = async () => {
             drawKeys(trackedFrame, view)
           } else if (instrument === 'keys') current.push(trackedFrame)
           else {
-            labChecks.frame(spatialFrame(trackedFrame), layout)
+            labChecks.frame(spatialFrame(trackedFrame, instrument), layout)
             if (instrument === 'guitar')
               layout = playableLayout(instrument, labChecks.state().guitarChordDegree)
+            strumIndex = 0
             playable?.push(trackedFrame, layout)
             drawInstrument(trackedFrame)
           }
-          if (performance.now() - lastSeen > 3000)
+          if (instrument === 'keys' && performance.now() - lastSeen > 3000)
             status.textContent =
               isRest() || isPalm() || isAir()
                 ? 'Tracking lost. Show your knuckles and fingertips, then rest again.'
@@ -1516,7 +1587,7 @@ button.onclick = async () => {
         )
         const rates = get('rates')
         rates.hidden =
-          !(isFlat() || isRest() || isPalm() || isAir()) ||
+          !(realSticks() || isFlat() || isRest() || isPalm() || isAir()) ||
           !!measuring ||
           (isFlat() && !motionCount)
         if (!rates.hidden)
@@ -1661,7 +1732,9 @@ function restoreAfterReload() {
     /* optional UI state, never required to play */
   }
 }
-if (new URLSearchParams(location.search).get('hover') === '1') {
+if (new URLSearchParams(location.search).get('band') === '1') {
+  applyInstrument('tabla')
+} else if (new URLSearchParams(location.search).get('hover') === '1') {
   sound.value = 'piano'
   posture.value = 'air'
   posture.dispatchEvent(new Event('change'))

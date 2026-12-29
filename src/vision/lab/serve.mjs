@@ -19,15 +19,17 @@ const config = {
 await build(config)
 const page =
   '/src/vision/lab/index.html' +
-  (process.argv.includes('--hover')
-    ? '?hover=1&cpu=1' + (process.argv.includes('--record') ? '&record=keys' : '')
-    : process.argv.includes('--piano')
-      ? '?piano=1&cpu=1'
-      : process.argv.includes('--compat')
-        ? '?compat=1'
-        : process.argv.includes('--cpu')
-          ? '?cpu=1'
-          : '')
+  (process.argv.includes('--band')
+    ? '?band=1&cpu=1'
+    : process.argv.includes('--hover')
+      ? '?hover=1&cpu=1' + (process.argv.includes('--record') ? '&record=keys' : '')
+      : process.argv.includes('--piano')
+        ? '?piano=1&cpu=1'
+        : process.argv.includes('--compat')
+          ? '?compat=1'
+          : process.argv.includes('--cpu')
+            ? '?cpu=1'
+            : '')
 const server = await preview({
   ...config,
   preview: {
