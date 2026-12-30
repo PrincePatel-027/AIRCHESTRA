@@ -4,7 +4,9 @@ import { fileURLToPath } from 'node:url'
 import { build, preview } from 'vite'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
-const entry = fileURLToPath(new URL('./index.html', import.meta.url))
+const strings = process.argv.includes('--strings')
+const file = strings ? 'strings/index.html' : 'index.html'
+const entry = fileURLToPath(new URL('./' + file, import.meta.url))
 execFileSync(process.execPath, ['scripts/copy-assets.mjs'], { cwd: root, stdio: 'inherit' })
 
 const config = {
@@ -18,18 +20,21 @@ const config = {
 }
 await build(config)
 const page =
-  '/src/vision/lab/index.html' +
-  (process.argv.includes('--band')
-    ? '?band=1&cpu=1'
-    : process.argv.includes('--hover')
-      ? '?hover=1&cpu=1' + (process.argv.includes('--record') ? '&record=keys' : '')
-      : process.argv.includes('--piano')
-        ? '?piano=1&cpu=1'
-        : process.argv.includes('--compat')
-          ? '?compat=1'
-          : process.argv.includes('--cpu')
-            ? '?cpu=1'
-            : '')
+  '/src/vision/lab/' +
+  file +
+  (strings
+    ? ''
+    : process.argv.includes('--band')
+      ? '?band=1&cpu=1'
+      : process.argv.includes('--hover')
+        ? '?hover=1&cpu=1' + (process.argv.includes('--record') ? '&record=keys' : '')
+        : process.argv.includes('--piano')
+          ? '?piano=1&cpu=1'
+          : process.argv.includes('--compat')
+            ? '?compat=1'
+            : process.argv.includes('--cpu')
+              ? '?cpu=1'
+              : '')
 const server = await preview({
   ...config,
   preview: {

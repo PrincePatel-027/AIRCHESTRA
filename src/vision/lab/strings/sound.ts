@@ -1,0 +1,95 @@
+import { SAMPLE_RATE } from '../../../contracts/constants'
+import type { Strike, Wire } from './strings'
+
+// A plucked string's pickup position suppresses some harmonics. High
+// partials fade first. Each mode can follow the moving endpoint in flight.
+const frequency = (pitch: number) => 440 * 2 ** ((pitch - 69) / 12)
+export function instrument() {
+  let ctx: AudioContext | undefined, master: GainNode | undefined
+  let muted = false
+  type Mode = { osc: OscillatorNode; gain: GainNode; multiple: number }
+  const voices = new Map<number, Mode[]>()
+  function unlock() {
+    if (!ctx || ctx.state === 'closed') {
+      ctx = new AudioContext({ sampleRate: SAMPLE_RATE, latencyHint: 'interactive' })
+      master = ctx.createGain()
+      master.gain.value = muted ? 0 : 0.65
+      master.connect(ctx.destination)
+    }
+    if (ctx.state === 'suspended') void ctx.resume().catch(() => {})
+    return ctx
+  }
+  function damp(id: number) {
+    if (!ctx) return
+    const t = ctx.currentTime
+    for (const { osc, gain } of voices.get(id) ?? []) {
+      gain.gain.cancelAndHoldAtTime(t)
+      gain.gain.linearRampToValueAtTime(0, t + 0.018)
+      osc.stop(t + 0.022)
+    }
+    voices.delete(id)
+  }
+  function pluck({ wire, at, speed }: Strike, delay: number) {
+    if (!ctx || !master || muted || ctx.state !== 'running') return
+    damp(wire.id)
+    const t = ctx.currentTime + delay,
+      f = frequency(wire.pitch)
+    const strength = Math.min(1, 0.24 + speed * 0.44)
+    const level = 0.175 * strength
+    const modes: Mode[] = []
+    const pos = Math.max(0.075, Math.min(0.925, at))
+    for (let n = 1; n <= 9; n++) {
+      const multiple = n * Math.sqrt(1 + 0.00014 * n * n)
+      if (f * multiple > ctx.sampleRate * 0.42) break
+      const amp =
+        level * (n === 1 ? 1 : (Math.sin(n * Math.PI * pos) * (strength + 0.18)) / n ** 1.45)
+      if (Math.abs(amp) < 0.0001) continue
+      const osc = ctx.createOscillator(),
+        gain = ctx.createGain()
+      const end = t + (2.8 + 0.65 * strength) / n ** 0.92
+      osc.frequency.setValueAtTime(f * multiple * (1 + 0.004 * strength), t)
+      osc.frequency.exponentialRampToValueAtTime(f * multiple, t + 0.052)
+      gain.gain.setValueAtTime(0, t)
+      gain.gain.linearRampToValueAtTime(amp, t + 0.003)
+      gain.gain.exponentialRampToValueAtTime(Math.sign(amp) * 0.00001, end)
+      osc.connect(gain).connect(master)
+      osc.onended = () => {
+        osc.disconnect()
+        gain.disconnect()
+        if (n === 1 && voices.get(wire.id) === modes) voices.delete(wire.id)
+      }
+      osc.start(t)
+      osc.stop(end + 0.01)
+      modes.push({ osc, gain, multiple })
+    }
+    voices.set(wire.id, modes)
+  }
+  function retune(w: Wire) {
+    if (!ctx) return
+    for (const { osc, multiple } of voices.get(w.id) ?? []) {
+      const now = ctx.currentTime
+      osc.frequency.cancelAndHoldAtTime(now)
+      osc.frequency.setTargetAtTime(frequency(w.pitch) * multiple, now, 0.018)
+    }
+  }
+  function quiet() {
+    for (const id of voices.keys()) damp(id)
+  }
+  return {
+    unlock,
+    pluck,
+    retune,
+    quiet,
+    damp,
+    toggle() {
+      muted = !muted
+      if (muted) quiet()
+      if (master && ctx) master.gain.setTargetAtTime(muted ? 0 : 0.65, ctx.currentTime, 0.012)
+      return muted
+    },
+    close() {
+      quiet()
+      void ctx?.close()
+    },
+  }
+}
