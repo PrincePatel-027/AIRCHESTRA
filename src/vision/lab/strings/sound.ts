@@ -7,6 +7,7 @@ const frequency = (pitch: number) => 440 * 2 ** ((pitch - 69) / 12)
 export function instrument() {
   let ctx: AudioContext | undefined, master: GainNode | undefined
   let muted = false
+  let tap: GainNode | undefined
   type Mode = { osc: OscillatorNode; gain: GainNode; multiple: number }
   const voices = new Map<number, Mode[]>()
   function unlock() {
@@ -30,7 +31,8 @@ export function instrument() {
     voices.delete(id)
   }
   function pluck({ wire, at, speed }: Strike, delay: number) {
-    if (!ctx || !master || muted || ctx.state !== 'running') return
+    // Mute controls monitoring. Recording stays separate from the master gain.
+    if (!ctx || !master || (muted && !tap) || ctx.state !== 'running') return
     damp(wire.id)
     const t = ctx.currentTime + delay,
       f = frequency(wire.pitch)
@@ -53,6 +55,7 @@ export function instrument() {
       gain.gain.linearRampToValueAtTime(amp, t + 0.003)
       gain.gain.exponentialRampToValueAtTime(Math.sign(amp) * 0.00001, end)
       osc.connect(gain).connect(master)
+      if (tap) gain.connect(tap)
       osc.onended = () => {
         osc.disconnect()
         gain.disconnect()
@@ -63,6 +66,7 @@ export function instrument() {
       modes.push({ osc, gain, multiple })
     }
     voices.set(wire.id, modes)
+    return t
   }
   function retune(w: Wire) {
     if (!ctx) return
@@ -77,6 +81,15 @@ export function instrument() {
   }
   return {
     unlock,
+    output: () => master!,
+    get muted() {
+      return muted
+    },
+    capture(bus?: AudioNode) {
+      tap?.disconnect()
+      tap = bus ? ctx?.createGain() : undefined
+      if (bus) tap?.connect(bus)
+    },
     pluck,
     retune,
     quiet,

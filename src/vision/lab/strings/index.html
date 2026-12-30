@@ -67,6 +67,30 @@
         <p id="privacy">Camera stays on this device. No microphone needed.</p>
       </div>
     </main>
+    <div id="loop" role="group" aria-label="Live loop" hidden>
+      <button id="record" aria-keyshortcuts="L">
+        <i aria-hidden="true"></i><span id="loop-action">Record loop</span><kbd>L</kbd>
+      </button>
+      <select
+        id="length"
+        title="Maximum recording length"
+        aria-label="Maximum recording length"
+      ></select>
+      <button id="loop-play" aria-keyshortcuts="Space" hidden>
+        <svg viewBox="0 0 24 24">
+          <path class="pause" d="M9 6v12m6-12v12" stroke-width="3" />
+          <path class="resume" d="M7 5v14l12-7z" fill="currentColor" />
+        </svg>
+      </button>
+      <canvas id="meter" aria-hidden="true" width="368" height="66" hidden></canvas>
+      <span id="take" hidden></span>
+      <button id="loop-undo" aria-keyshortcuts="Z" hidden>
+        <svg viewBox="0 0 24 24">
+          <path d="m4 9 8-4 8 4-8 4zM4 13l8 4 3-1.5M4 17l8 4 3-1.5m2-7 5 5m-5 0 5-5" />
+        </svg>
+      </button>
+    </div>
+    <div id="loop-error" role="status" hidden>Looping unavailable. You can still play live.</div>
     <div id="foot" hidden>
       <span id="indicator"></span>
       <span id="count"></span>
