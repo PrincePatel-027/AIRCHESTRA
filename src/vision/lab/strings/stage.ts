@@ -22,7 +22,8 @@ export function stage(canvas: HTMLCanvasElement) {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
   const vibrations = new Map<number, Motion>()
   const sparks: Spark[] = []
-  const color = (s: Wire) => colors[s.id % colors.length]
+  const echoes = new Map<number, { wire: Wire; time: number }>()
+  const color = (s: Wire) => colors[(s.id < 0 ? -1 - s.id : s.id) % colors.length]
   function resize() {
     w = canvas.clientWidth
     h = canvas.clientHeight
@@ -156,7 +157,7 @@ export function stage(canvas: HTMLCanvasElement) {
     if (!cover && (held || age < 1.35)) {
       const x = Math.min(w - 30, Math.max(30, (ax + bx) / 2)),
         y = Math.max(24, (ay + by) / 2 - 35)
-      g.globalAlpha = held ? 1 : Math.min(1, (1.35 - age) * 3)
+      g.globalAlpha *= held ? 1 : Math.min(1, (1.35 - age) * 3)
       g.beginPath()
       g.roundRect(x - 27, y - 14, 54, 28, 14)
       g.fillStyle = '#070b16dc'
@@ -212,6 +213,19 @@ export function stage(canvas: HTMLCanvasElement) {
   ) {
     g.clearRect(0, 0, w, h)
     fingers(tracks, players)
+    // Replay the shape as captured, even after the live string is retuned
+    // or removed. Keep its vibration separate from simultaneous live playing.
+    for (const [id, echo] of echoes) {
+      const age = t - echo.time
+      if (age > 0.88) {
+        echoes.delete(id)
+        continue
+      }
+      g.save()
+      g.globalAlpha = Math.max(0, 0.83 - age * 0.94)
+      drawWire(echo.wire, t, false, false, true)
+      g.restore()
+    }
     for (const s of wires) drawWire(s, t, s === editing, cover, true)
     if (draft) drawWire(draft, t, true, false, valid)
     for (const [id, m] of vibrations) if (t - m.time > 2) vibrations.delete(id)
@@ -236,7 +250,13 @@ export function stage(canvas: HTMLCanvasElement) {
     },
     render,
     splash,
+    echo(s: Strike, time: number) {
+      const wire = { ...s.wire, id: -1 - s.wire.id }
+      echoes.set(wire.id, { wire, time })
+      splash({ ...s, wire }, time)
+    },
     clear() {
+      echoes.clear()
       sparks.length = 0
       vibrations.clear()
     },

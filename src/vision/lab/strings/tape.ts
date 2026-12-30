@@ -1,0 +1,191 @@
+import {
+  DEFAULT_BPM,
+  DEFAULT_LOOP_BARS,
+  DEFAULT_TIME_SIG,
+  MAX_TRACKS,
+} from '../../../contracts/constants'
+import type { Strike } from './strings'
+
+const bar = ((60 / DEFAULT_BPM) * DEFAULT_TIME_SIG[0] * 4) / DEFAULT_TIME_SIG[1]
+export const lengths = [bar, bar * 2, bar * DEFAULT_LOOP_BARS]
+export const maxLayers = MAX_TRACKS
+export type Command = 'record' | 'pause' | 'undo' | 'clear' | 'hide'
+export type Action = { command: Command; seconds?: number } | { hit: Strike; frame: number }
+type Mode = 'idle' | 'armed' | 'recording' | 'playing' | 'paused'
+type Take = { samples: Float32Array; markers: Map<number, Strike[]>; count: number }
+export type Status = {
+  mode: Mode
+  layers: number
+  cursor: number
+  length: number
+  written: number
+  peaks: number[]
+}
+export type Message = Status | { echo: Strike }
+
+// The standalone lab copies only its own live synth into a circular buffer.
+// The playhead is an integer sample index, independent of video and browser paints.
+export function tape(rate: number, echo: (s: Strike) => void) {
+  const takes: Take[] = []
+  let mode: Mode = 'idle',
+    length = 0,
+    cursor = 0,
+    written = 0,
+    start = 0
+  let pending: Take | undefined
+  let beforeArm: Mode = 'idle'
+  let last = 0,
+    fade = 0
+  const edge = Math.max(1, Math.round(rate * 0.004))
+  const peaks = Array<number>(64).fill(0)
+  function reset() {
+    takes.length = 0
+    pending = undefined
+    mode = 'idle'
+    cursor = written = length = start = 0
+    peaks.fill(0)
+  }
+  function finish() {
+    if (!pending) return
+    if (written < Math.min(rate * 0.25, length)) {
+      pending = undefined
+      mode = takes.length ? beforeArm : 'idle'
+      if (!takes.length) reset()
+      written = 0
+      return
+    }
+    // A manual first pass sets a custom period. Overdubs always preserve it.
+    if (!takes.length) {
+      length = written
+      cursor = 0
+    }
+    const n = Math.min(edge, Math.floor(written / 2))
+    for (let i = 0; i < n; i++) {
+      const end = (start + written - i - 1) % length
+      pending.samples[end] *= i / n
+    }
+    takes.push(pending)
+    pending = undefined
+    written = 0
+    mode = 'playing'
+  }
+  function command(action: Action, frame: number) {
+    if ('hit' in action) {
+      // The sound itself determines the start. Markers drive visuals only.
+      if (!pending || pending.count >= 2048) return
+      const pos =
+        pending.count === 0
+          ? start
+          : (cursor + Math.max(-written, action.frame - frame) + length) % length
+      const group = pending.markers.get(pos)
+      if (group) group.push(action.hit)
+      else pending.markers.set(pos, [action.hit])
+      pending.count++
+      return
+    }
+    switch (action.command) {
+      case 'clear':
+        reset()
+        break
+      case 'undo':
+        if (pending) discard()
+        else if (takes.length) {
+          takes.pop()
+          if (!takes.length) reset()
+        }
+        break
+      case 'hide':
+        if (pending) discard()
+        if (takes.length) mode = 'paused'
+        break
+      case 'pause':
+        if (mode === 'playing') mode = 'paused'
+        else if (mode === 'paused') mode = 'playing'
+        break
+      case 'record':
+        if (pending) {
+          finish()
+          break
+        }
+        if (takes.length >= maxLayers || mode === 'paused') break
+        if (!takes.length) {
+          const seconds = action.seconds ?? lengths.at(-1)!
+          if (!lengths.includes(seconds)) return
+          length = Math.round(seconds * rate)
+        }
+        beforeArm = mode
+        start = cursor
+        pending = { samples: new Float32Array(length), markers: new Map(), count: 0 }
+        mode = 'armed'
+        break
+    }
+  }
+  function discard() {
+    pending = undefined
+    written = 0
+    if (!takes.length) reset()
+    else mode = beforeArm
+  }
+  function render(input: Float32Array | undefined, output: Float32Array) {
+    if (
+      !fade &&
+      (mode === 'idle' || mode === 'paused' || (mode === 'armed' && !takes.length && !input))
+    ) {
+      output.fill(0)
+      return
+    }
+    for (let i = 0; i < output.length; i++) {
+      const live = input?.[i] ?? 0
+      if (mode === 'armed' && Math.abs(live) > 1e-6) {
+        // The previous layers have kept playing while we waited for a pluck.
+        if (pending && cursor !== start && pending.markers.size) {
+          const hits = pending.markers.get(start)
+          if (hits) {
+            pending.markers.delete(start)
+            pending.markers.set(cursor, hits)
+          }
+        }
+        start = cursor
+        mode = 'recording'
+      }
+      if (mode === 'idle' || mode === 'paused' || (mode === 'armed' && !takes.length)) {
+        if (fade > 0) {
+          last *= (fade - 1) / fade
+          fade--
+          output[i] = last
+        } else output[i] = 0
+        continue
+      }
+      let sample = 0
+      for (let k = 0; k < takes.length; k++) {
+        const layer = takes[k]
+        sample += layer.samples[cursor]
+        const strikes = layer.markers.get(cursor)
+        if (strikes) for (let j = 0; j < strikes.length; j++) echo(strikes[j])
+      }
+      // Nothing from the replay bus ever feeds the new layer.
+      if (mode === 'recording' && pending) {
+        pending.samples[cursor] = live * Math.min(1, written / Math.max(1, edge * 0.25))
+        written++
+      }
+      const level = takes.length ? 0.88 / Math.sqrt(takes.length) : 0
+      const blend = fade / edge
+      output[i] = last = sample * level * blend + last * (1 - blend)
+      if (fade < edge) fade++
+      const bin = Math.floor((cursor * peaks.length) / length)
+      if (cursor === 0 || bin !== Math.floor(((cursor - 1) * peaks.length) / length)) peaks[bin] = 0
+      peaks[bin] = Math.max(peaks[bin], Math.abs(sample), mode === 'recording' ? Math.abs(live) : 0)
+      if (++cursor === length) cursor = 0
+      if (written === length) finish()
+    }
+  }
+  return {
+    command,
+    render,
+    status(): Status {
+      return { mode, layers: takes.length, cursor, length, written, peaks: [...peaks] }
+    },
+    active: () =>
+      mode === 'playing' || mode === 'recording' || (mode === 'armed' && takes.length > 0),
+  }
+}

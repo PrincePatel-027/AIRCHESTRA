@@ -1,0 +1,188 @@
+import workletUrl from './loop.worklet.ts?worker&url'
+import { lengths, maxLayers, type Action, type Command, type Message, type Status } from './tape'
+import type { Strike } from './strings'
+import type { instrument } from './sound'
+
+const get = (id: string) => document.getElementById(id)!
+const button = (id: string) => get(id) as HTMLButtonElement
+const label = (el: HTMLElement, text: string) => {
+  if (el.textContent !== text) el.textContent = text
+}
+export function loopPedal(audio: ReturnType<typeof instrument>, echo: (strike: Strike) => void) {
+  const panel = get('loop'),
+    record = button('record'),
+    pause = button('loop-play'),
+    undo = button('loop-undo')
+  const duration = get('length') as HTMLSelectElement
+  const meter = get('meter') as HTMLCanvasElement
+  const g = meter.getContext('2d')!
+  for (const seconds of lengths) duration.add(new Option(seconds + ' s', String(seconds)))
+  duration.value = String(lengths.at(-1))
+  let state: Status | undefined,
+    context: AudioContext | undefined,
+    node: AudioWorkletNode | undefined
+  let sending = false
+  function paint(s: Status) {
+    const { width, height } = meter
+    const recording = s.mode === 'recording'
+    const progress = (recording ? s.written : s.cursor) / s.length
+    const cursor = width * progress
+    g.clearRect(0, 0, width, height)
+    const step = width / s.peaks.length
+    const ink = recording ? '#ff8590' : '#9ef3dd'
+    for (let i = 0; i < s.peaks.length; i++) {
+      const j = recording
+        ? (i +
+            Math.round(
+              (((s.cursor - s.written + s.length) % s.length) / s.length) * s.peaks.length,
+            )) %
+          s.peaks.length
+        : i
+      const h = 5 + Math.min(1, s.peaks[j] * 4) * (height - 14)
+      g.fillStyle = i * step <= cursor ? ink : '#9a9fb79c'
+      g.fillRect(i * step, (height - h) / 2, step * 0.62, h)
+    }
+    g.fillStyle = '#fff'
+    g.fillRect(cursor, 0, 3, height)
+  }
+  function update(s: Status) {
+    const previous = state
+    state = s
+    const armed = s.mode === 'armed',
+      recording = s.mode === 'recording',
+      paused = s.mode === 'paused'
+    // An older playhead report can still be in flight when Record is clicked.
+    const acknowledged = previous?.mode === 'armed' || previous?.mode === 'recording'
+    if (acknowledged && !armed && !recording && sending) {
+      audio.capture()
+      sending = false
+    }
+    if (s.mode === previous?.mode && previous.layers === s.layers) {
+      if (recording)
+        label(get('take'), ((s.length - s.written) / context!.sampleRate).toFixed(1) + ' s')
+      if (!meter.hidden) paint(s)
+      return
+    }
+    panel.dataset.mode = s.mode
+    const caption = armed ? 'Cancel' : recording ? 'Finish' : s.layers ? 'Add layer' : 'Record loop'
+    label(get('loop-action'), caption)
+    record.title = caption + ' (L)'
+    record.hidden = paused || s.layers >= maxLayers
+    duration.hidden = !!s.layers || armed || recording
+    meter.hidden = !recording && !s.layers
+    pause.hidden = armed || recording || !s.layers
+    const playLabel = paused ? 'Resume loop' : 'Pause loop'
+    pause.title = playLabel + ' (Space)'
+    pause.setAttribute('aria-label', playLabel)
+    undo.hidden = (!s.layers && !recording) || armed
+    const undoLabel = recording ? 'Discard this take' : 'Undo last layer'
+    undo.title = undoLabel + ' (Z)'
+    undo.setAttribute('aria-label', undoLabel)
+    const text = get('take')
+    text.hidden = s.mode === 'idle'
+    label(
+      text,
+      armed
+        ? 'Pluck to start'
+        : recording
+          ? ((s.length - s.written) / context!.sampleRate).toFixed(1) + ' s'
+          : paused
+            ? 'Paused'
+            : s.layers + (s.layers === 1 ? ' layer' : ' layers'),
+    )
+    if (!meter.hidden) paint(s)
+  }
+  function send(action: Action) {
+    node?.port.postMessage(action)
+  }
+  function control(command: Command) {
+    if (!node || !state) return
+    audio.unlock()
+    if (command === 'record' && (state.mode === 'idle' || state.mode === 'playing')) {
+      if (state.layers >= maxLayers) return
+      // A fresh bus excludes the tails of notes already ringing when armed.
+      audio.capture(node)
+      sending = true
+    }
+    send({ command, seconds: Number(duration.value) })
+  }
+  function fail() {
+    node?.port.close()
+    node?.disconnect()
+    context = undefined
+    node = undefined
+    audio.capture()
+    sending = false
+    state = undefined
+    panel.hidden = true
+    get('loop-error').hidden = !document.body.classList.contains('live')
+  }
+  async function connect(ctx: AudioContext, output: GainNode) {
+    if (ctx === context) return
+    context = ctx
+    try {
+      // The dev server serves ES modules directly. Production uses the
+      // bundled worklet with all dependencies local to the lab.
+      const url = import.meta.env.DEV
+        ? new URL('./loop.worklet.ts', document.baseURI).href
+        : workletUrl
+      await ctx.audioWorklet.addModule(url)
+      if (ctx !== context || ctx.state === 'closed') return
+      node = new AudioWorkletNode(ctx, 'airchestra-strings', {
+        numberOfInputs: 1,
+        numberOfOutputs: 1,
+        outputChannelCount: [1],
+        channelCount: 1,
+        channelCountMode: 'explicit',
+      })
+      node.connect(output)
+      node.onprocessorerror = fail
+      node.port.onmessage = ({ data }: MessageEvent<Message>) => {
+        if ('echo' in data) {
+          if (!panel.hidden) echo(data.echo)
+        } else {
+          update(data)
+          if (panel.hidden && document.body.classList.contains('live')) panel.hidden = false
+        }
+      }
+      send({ command: 'clear' })
+    } catch {
+      if (ctx === context) fail()
+    }
+  }
+  record.onclick = () => control('record')
+  pause.onclick = () => control('pause')
+  undo.onclick = () => control('undo')
+  return {
+    open() {
+      const ctx = audio.unlock()
+      if (state && ctx === context) panel.hidden = false
+      else void connect(ctx, audio.output())
+    },
+    close() {
+      panel.hidden = true
+      if (context?.state === 'closed') state = undefined
+      get('loop-error').hidden = true
+      audio.capture()
+      sending = false
+      send({ command: 'clear' })
+    },
+    suspend() {
+      send({ command: 'hide' })
+    },
+    mark(hit: Strike, when: number | undefined) {
+      if (sending && when !== undefined && context)
+        send({ hit, frame: Math.round(when * context.sampleRate) })
+    },
+    key(e: KeyboardEvent) {
+      if (panel.hidden || e.altKey || e.metaKey || e.ctrlKey) return
+      if (e.target === duration && e.key === ' ') return
+      const key = e.key.toLowerCase()
+      const action = key === 'l' ? record : key === 'z' ? undo : key === ' ' ? pause : undefined
+      if (action && !action.hidden) {
+        e.preventDefault()
+        if (!e.repeat) action.click()
+      }
+    },
+  }
+}

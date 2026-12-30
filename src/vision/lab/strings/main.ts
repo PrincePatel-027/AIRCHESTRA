@@ -5,6 +5,7 @@ import { monitorSession } from '../session'
 import { cpuLoader, openCamera } from '../startup'
 import { strings, LIMIT, type Player, type Point, type Strike } from './strings'
 import { stage } from './stage'
+import { loopPedal } from './loop'
 import { instrument } from './sound'
 
 const get = (id: string) => document.getElementById(id)!
@@ -32,10 +33,13 @@ let dragging: number | undefined,
   playing = false
 let timeout: number | undefined
 const now = () => performance.now() / 1000
+const pedal = loopPedal(audio, (s) => {
+  if (!audio.muted) view.echo(s, now())
+})
 function hit(s: Strike) {
   const delay = 0.008 * batch++
   view.splash(s, now() + delay)
-  audio.pluck(s, delay)
+  pedal.mark(s, audio.pluck(s, delay))
   noticeUntil = 0
 }
 const scene = strings(hit, audio.retune)
@@ -71,6 +75,7 @@ function controls() {
   const live = mode === 'camera' || mode === 'pointer'
   document.body.classList.toggle('live', live)
   document.body.classList.toggle('pointer', mode === 'pointer')
+  if (live) pedal.open()
   document.querySelector('main')!.hidden = live
   video.hidden = mode !== 'camera'
   get('exit').hidden = get('foot').hidden = !live
@@ -151,6 +156,7 @@ function resetInput() {
 }
 function leave(message = '') {
   sequence++
+  pedal.close()
   clearTimeout(timeout)
   session?.stop()
   session = undefined
@@ -327,6 +333,7 @@ document.addEventListener('fullscreenchange', () => {
   get('full').setAttribute('aria-label', label)
 })
 window.addEventListener('keydown', (e) => {
+  pedal.key(e)
   if (e.repeat || e.altKey || e.ctrlKey || e.metaKey) return
   if (e.key === 'Escape') leave()
   if (e.key === 'Backspace') {
@@ -411,7 +418,10 @@ canvas.onpointerleave = () => {
   if (mode === 'pointer' && dragging === undefined) scene.reset()
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) resetInput()
+  if (document.hidden) {
+    pedal.suspend()
+    resetInput()
+  }
 })
 window.addEventListener('pagehide', () => {
   leave()

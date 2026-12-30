@@ -341,3 +341,185 @@ p {
     padding: 6px 14px;
   }
 }
+
+/* One compact pedal beneath the performance. */
+#loop,
+#loop-error {
+  position: absolute;
+  bottom: max(20px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: #0e1120ed;
+  border: 1px solid #cedaff40;
+  box-shadow: 0 10px 35px #0004;
+  border-radius: 32px;
+  width: max-content;
+  max-width: calc(100% - 20px);
+  padding: 6px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+#loop-error {
+  padding: 12px 19px;
+}
+#loop button {
+  height: 42px;
+  min-width: 42px;
+}
+#record {
+  padding: 0 16px;
+  font-size: 14px;
+  gap: 9px;
+  white-space: nowrap;
+  background: #ff718812;
+  border-color: #ff869651;
+}
+#record:hover {
+  background: #ff80842b;
+}
+#record i {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #ff7887;
+  box-shadow: 0 0 10px #ff698464;
+}
+#loop[data-mode='recording'] #record {
+  background: #fa7082;
+  color: #171221;
+}
+#loop[data-mode='recording'] i {
+  background: currentColor;
+  border-radius: 2px;
+}
+#loop[data-mode='playing'] #record {
+  background: #92f5dd;
+  color: #0d1620;
+}
+#loop[data-mode='playing'] i {
+  background: currentColor;
+  border-radius: 0;
+  box-shadow: none;
+  clip-path: polygon(
+    42% 0,
+    58% 0,
+    58% 42%,
+    100% 42%,
+    100% 58%,
+    58% 58%,
+    58% 100%,
+    42% 100%,
+    42% 58%,
+    0 58%,
+    0 42%,
+    42% 42%
+  );
+}
+#loop[data-mode='paused'] .pause,
+#loop:not([data-mode='paused']) .resume {
+  display: none;
+}
+#loop[data-mode='armed'] i {
+  animation: pulse 1s ease infinite alternate;
+}
+@keyframes pulse {
+  to {
+    opacity: 0.42;
+  }
+}
+#loop kbd {
+  border: 1px solid currentColor;
+  opacity: 0.62;
+  border-radius: 5px;
+  font: 11px system-ui;
+  padding: 1px 5px;
+}
+#length {
+  font: inherit;
+  background: #121524;
+  border: none;
+  margin-right: 10px;
+  color: #d0d6ec;
+  cursor: pointer;
+}
+#meter {
+  position: static;
+  width: clamp(85px, 13vw, 184px);
+  height: 33px;
+  flex: 1 1 auto;
+  min-width: 26px;
+}
+#take {
+  white-space: nowrap;
+  color: #c5ccde;
+  font-size: 13px;
+  margin: 0 4px;
+}
+#loop[data-mode='recording'] #take {
+  color: #ff9aa8;
+  min-width: 40px;
+}
+#loop[data-mode='armed'] #take {
+  margin-right: 13px;
+}
+#hint {
+  bottom: 90px;
+}
+@media (max-width: 890px) {
+  #foot {
+    bottom: auto;
+    top: 84px;
+  }
+  #hint {
+    bottom: 88px;
+  }
+  #loop kbd {
+    display: none;
+  }
+}
+@media (max-width: 560px) {
+  #loop {
+    gap: 6px;
+    bottom: max(15px, env(safe-area-inset-bottom));
+  }
+  #loop button {
+    height: 38px;
+    min-width: 38px;
+  }
+  #record {
+    padding: 0 10px;
+    font-size: 13px;
+    gap: 6px;
+  }
+  #take {
+    font-size: 12px;
+  }
+  #hint {
+    bottom: 79px;
+  }
+  #foot {
+    top: 69px;
+  }
+}
+@media (max-height: 560px) {
+  #loop {
+    bottom: 6px;
+    padding: 4px;
+  }
+  #loop button {
+    height: 34px;
+    min-width: 34px;
+  }
+  #hint {
+    bottom: 55px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #loop[data-mode='armed'] i {
+    animation: none;
+  }
+}
