@@ -4,6 +4,8 @@ import { cpuDetector, directDetector } from '../detector'
 import { monitorSession } from '../session'
 import { cpuLoader, openCamera } from '../startup'
 import { strings, LIMIT, type Player, type Point, type Strike } from './strings'
+import { circlePen, outline, percussion, sounds, type DrumHit, type Sound, type Pad } from './drums'
+import { ink } from './drumView'
 import { stage } from './stage'
 import { loopPedal } from './loop'
 import { instrument } from './sound'
@@ -42,11 +44,24 @@ function hit(s: Strike) {
   pedal.mark(s, audio.pluck(s, delay))
   noticeUntil = 0
 }
+function beat(s: DrumHit) {
+  view.beat(s, now())
+  pedal.mark(s, audio.strike(s))
+  noticeUntil = 0
+}
+const kit = percussion(beat)
+const pen = circlePen()
+const objects: ('pad' | 'wire')[] = []
+const picker = get('sound') as HTMLSelectElement
+for (const [key, label] of Object.entries(sounds)) picker.add(new Option(label, key))
+const sound = () => picker.value as Sound
+let aspectRatio = 1
 const scene = strings(hit, audio.retune)
 const cover = strings(() => {})
 const write = (el: HTMLElement, s: string) => {
   if (el.textContent !== s) el.textContent = s
 }
+let coverPads: Pad[] = []
 function size() {
   const aspect = video.videoWidth / video.videoHeight
   const width =
@@ -56,7 +71,24 @@ function size() {
   surface.style.height = height + 'px'
   dirty = true
   view.resize()
-  scene.setAspect(width / height)
+  aspectRatio = width / height
+  scene.setAspect(aspectRatio)
+  kit.setAspect(aspectRatio)
+  pen.clear()
+  coverPads = [
+    {
+      id: 0,
+      sound: 'tabla',
+      center: { x: innerWidth < 640 ? 0.26 : 0.253, y: 0.535 },
+      radius: innerWidth < 640 ? 0.115 : 0.092,
+    },
+    {
+      id: 1,
+      sound: 'snare',
+      center: { x: innerWidth < 640 ? 0.735 : 0.756, y: 0.54 },
+      radius: innerWidth < 640 ? 0.087 : 0.074,
+    },
+  ]
   cover.clear()
   cover.setAspect(width / height)
   const x = width < 640 ? 0.06 : 0.165
@@ -78,8 +110,8 @@ function controls() {
   if (live) pedal.open()
   document.querySelector('main')!.hidden = live
   video.hidden = mode !== 'camera'
-  get('exit').hidden = get('foot').hidden = !live
-  get('undo').hidden = !live || !scene.wires.length
+  get('kit').hidden = get('exit').hidden = get('foot').hidden = !live
+  get('undo').hidden = !live || !objects.length
   write(camera.querySelector('span')!, mode === 'starting' ? 'Cancel' : 'Start camera')
   size()
 }
@@ -91,28 +123,35 @@ function info(t: number) {
     get('indicator'),
     mouse ? (touch ? 'Touch' : 'Mouse') : visible + (visible === 1 ? ' hand' : ' hands'),
   )
-  write(get('count'), n + (n === 1 ? ' string' : ' strings'))
+  const drums = kit.pads.length
+  const names = []
+  if (n || !drums) names.push(n + (n === 1 ? ' string' : ' strings'))
+  if (drums) names.push(drums + (drums === 1 ? ' drum' : ' drums'))
+  write(get('count'), names.join(' · '))
   const undo = get('undo')
-  if (undo.hidden !== !n) undo.hidden = !n
+  if (undo.hidden !== !objects.length) undo.hidden = !objects.length
   const hint = get('hint')
+  if (pen.path.length >= 2) noticeUntil = 0
   if (t < noticeUntil) {
     hint.hidden = false
     return
   }
   let msg = ''
-  if (scene.draft) msg = scene.valid ? 'Release to place the string' : 'Pull farther apart'
+  if (outline(pen.path, aspectRatio)) msg = 'Release to place the ' + sounds[sound()].toLowerCase()
+  else if (scene.draft)
+    msg = scene.valid ? 'Release for a string. Close a circle for a drum.' : 'Pull farther apart'
   else if (scene.editing)
     msg = mouse ? 'Drag to tune. Release to place.' : 'Move to tune. Flick with your free hand.'
-  else if (n === LIMIT) msg = 'Eight strings placed. Undo one to draw another.'
-  else if (mouse && !n) msg = 'Drag anywhere to draw a string.'
-  else if (!mouse && !n)
-    msg =
-      visible < 2
-        ? 'Show both hands in the camera.'
-        : 'Pinch thumb and index on both hands, then pull apart.'
-  else if (!mouse && !visible) msg = 'Bring a hand back into view.'
+  else if (pen.path.length > 1)
+    msg = 'Close the circle and release, or pinch with both hands for a string.'
+  else if (!mouse && !visible && !objects.length) msg = 'Show a hand to begin.'
+  else if (!objects.length)
+    msg = mouse
+      ? 'Drag a line for a string or draw a circle for a drum.'
+      : 'Pinch and draw a circle for a drum. Pinch with both hands for a string.'
   else if (!mouse && players.some((p) => p.pinch))
-    msg = 'Pinch an end to tune it, or pinch with both hands to draw.'
+    msg = 'Draw a circle, pinch an end to tune, or pinch with both hands for a string.'
+  else if (n === LIMIT) msg = 'Eight strings placed. Undo one to draw another.'
   if (hint.hidden !== !msg) hint.hidden = !msg
   if (msg) write(hint, msg)
 }
@@ -132,6 +171,7 @@ function draw() {
   if (!dirty && !intro && !view.ringing) return
   dirty = false
   lastPaint = t
+  const shape = outline(pen.path, aspectRatio)
   view.render(
     t,
     intro ? cover.wires : scene.wires,
@@ -141,12 +181,21 @@ function draw() {
     intro,
     tracks,
     players,
+    {
+      pads: intro ? coverPads : kit.pads,
+      mallets: tracks.length ? kit.mallets : [],
+      path: pen.path,
+      sound: sound(),
+      preview: shape ? { ...shape, id: -1, sound: sound() } : undefined,
+    },
   )
 }
 draw()
 function resetInput() {
   dirty = true
   scene.reset()
+  kit.reset()
+  pen.clear()
   tracks = []
   players = []
   dragging = undefined
@@ -169,6 +218,8 @@ function leave(message = '') {
   resetInput()
   view.clear()
   scene.clear()
+  kit.clear()
+  objects.length = 0
   noticeUntil = 0
   mode = 'intro'
   get('hint').hidden = true
@@ -184,7 +235,8 @@ function push(t: number, input: Player[]) {
   placed(before)
 }
 function placed(before: number) {
-  if (scene.wires.length > before)
+  if (scene.wires.length > before) {
+    objects.push('wire')
     notify(
       mode === 'pointer'
         ? touch
@@ -193,8 +245,45 @@ function placed(before: number) {
         : 'Flick your index finger across the string.',
       2.4,
     )
-  else if (scene.editing) noticeUntil = 0
+  } else if (scene.editing) noticeUntil = 0
 }
+function placePad(shape?: Pick<Pad, 'center' | 'radius'>) {
+  const name = sound()
+  if (!(shape ? kit.place(name, shape) : kit.add(name))) {
+    notify(
+      kit.pads.length >= 6
+        ? 'Six drums placed. Undo one to draw another.'
+        : 'Draw a circle in a free spot.',
+    )
+    return
+  }
+  dirty = true
+  audio.warm(name)
+  objects.push('pad')
+  notify(
+    mode === 'pointer'
+      ? 'Tap the drum to play it.'
+      : name === 'tabla'
+        ? 'Strike down with your palm. Aim for the middle or the side.'
+        : 'Swing the glowing stick down through the drum.',
+    3,
+  )
+}
+function colorKit() {
+  get('kit').style.setProperty('--drum', ink[sound()])
+  get('add-pad').title = 'Add ' + sounds[sound()] + ' (D)'
+  dirty = true
+}
+colorKit()
+picker.onchange = () => {
+  colorKit()
+  notify(
+    mode === 'camera'
+      ? 'Pinch, trace a circle and release. Or press + to place it.'
+      : 'Draw a circle in empty space or press + to place it.',
+  )
+}
+get('add-pad').onclick = () => placePad()
 async function start() {
   if (mode === 'starting') {
     leave()
@@ -270,7 +359,11 @@ async function start() {
         lastSeen = now()
         batch = 0
         tracks = seen
+        const editing = !!scene.editing
         players = scene.hands(frame.time, seen)
+        const shape = pen.frame(frame.time, players, aspectRatio, editing || !!scene.editing)
+        if (shape) placePad(shape)
+        else kit.frame(frame.time, seen, players)
         placed(before)
       },
     })
@@ -292,19 +385,29 @@ get('pointer').onclick = () => {
   audio.unlock()
   mode = 'pointer'
   controls()
-  for (const s of cover.wires) scene.seed(s.a, s.b)
+  for (const s of cover.wires) {
+    scene.seed(s.a, s.b)
+    objects.push('wire')
+  }
   notify(
     touch
-      ? 'Tap a string. Drag in empty space to create another.'
-      : 'Sweep across a string. Drag empty space to draw or drag an end to tune.',
+      ? 'Tap strings to play. Draw a circle in empty space for a drum.'
+      : 'Sweep across strings. Drag a line to add one or a circle for a drum.',
     6,
   )
 }
 function undo() {
-  if (!scene.wires.length) return
+  if (!objects.length) return
   dirty = true
-  const w = scene.undo()
-  if (w) audio.damp(w.id)
+  pen.clear()
+  if (objects.pop() === 'pad') {
+    scene.reset()
+    kit.undo()
+  } else {
+    const w = scene.undo()
+    if (w) audio.damp(w.id)
+  }
+  playing = false
   origin = undefined
   dragging = undefined
   noticeUntil = 0
@@ -335,6 +438,7 @@ document.addEventListener('fullscreenchange', () => {
 window.addEventListener('keydown', (e) => {
   pedal.key(e)
   if (e.repeat || e.altKey || e.ctrlKey || e.metaKey) return
+  if ((e.key.toLowerCase() === 'd' || e.key === '+') && !get('kit').hidden) placePad()
   if (e.key === 'Escape') leave()
   if (e.key === 'Backspace') {
     e.preventDefault()
@@ -356,16 +460,20 @@ function locationOf(e: PointerEvent): Point {
 const grab = (id: number, p: Point): Player => ({ id, tip: p, pinch: p })
 function drag(p: Point) {
   const input = [grab(1, p)]
-  if (origin) input.unshift(grab(2, origin))
+  if (origin) {
+    pen.push(p, aspectRatio)
+    input.unshift(grab(2, origin))
+  }
   push(now(), input)
 }
 canvas.onpointerdown = (e) => {
   if (mode !== 'pointer' || dragging !== undefined || e.button !== 0) return
   audio.unlock()
   scene.reset()
+  const p = locationOf(e)
+  if (kit.tap(p)) return
   dragging = e.pointerId
   canvas.setPointerCapture(e.pointerId)
-  const p = locationOf(e)
   const radius = touch ? 0.044 : 0.025
   const end = scene.endpoint(p, radius)
   const wire = scene.segment(p, touch ? 0.035 : 0.013)
@@ -384,10 +492,15 @@ canvas.onpointerdown = (e) => {
 }
 canvas.onpointermove = (e) => {
   if (mode !== 'pointer' || (dragging !== undefined && e.pointerId !== dragging)) return
+  if (dragging === undefined && e.buttons) return
   const p = locationOf(e)
   if (dragging !== undefined && !playing) drag(p)
   else if (dragging !== undefined || e.pointerType === 'mouse') {
-    canvas.style.cursor = scene.endpoint(p, 0.025) ? 'grab' : 'crosshair'
+    canvas.style.cursor = kit.atPoint(p)
+      ? 'pointer'
+      : scene.endpoint(p, 0.025)
+        ? 'grab'
+        : 'crosshair'
     push(now(), [{ id: 1, tip: p }])
   }
 }
@@ -396,19 +509,28 @@ canvas.onpointerup = (e) => {
   const p = locationOf(e)
   if (!playing) {
     drag(p)
-    push(now() + 0.00001, [
-      { id: 1, tip: p },
-      { id: 2, tip: origin ?? p },
-    ])
+    const shape = outline(pen.path, aspectRatio)
+    if (shape) {
+      scene.reset()
+      placePad(shape)
+    } else
+      push(now() + 0.00001, [
+        { id: 1, tip: p },
+        { id: 2, tip: origin ?? p },
+      ])
   }
   origin = undefined
   dragging = undefined
   playing = false
+  pen.clear()
   scene.reset()
+  dirty = true
 }
 canvas.onlostpointercapture = canvas.onpointercancel = (e) => {
   if (dragging === e.pointerId) {
     scene.reset()
+    pen.clear()
+    dirty = true
     dragging = undefined
     origin = undefined
     playing = false

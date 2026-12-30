@@ -1,3 +1,5 @@
+import { drumView, type Kit } from './drumView'
+import type { Marker } from './tape'
 import { nameOf, type Point, type Strike, type Wire } from './strings'
 import type { TrackedHand } from '../../hands'
 import type { Player } from './strings'
@@ -20,6 +22,7 @@ export function stage(canvas: HTMLCanvasElement) {
   let w = 0,
     h = 0
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
+  const drums = drumView(g, reduced)
   const vibrations = new Map<number, Motion>()
   const sparks: Spark[] = []
   const echoes = new Map<number, { wire: Wire; time: number }>()
@@ -210,9 +213,12 @@ export function stage(canvas: HTMLCanvasElement) {
     cover: boolean,
     tracks: TrackedHand[],
     players: Player[],
+    kit: Kit,
   ) {
     g.clearRect(0, 0, w, h)
+    drums.draw(kit, w, h, t, cover)
     fingers(tracks, players)
+    drums.guides(kit.mallets, w, h)
     // Replay the shape as captured, even after the live string is retuned
     // or removed. Keep its vibration separate from simultaneous live playing.
     for (const [id, echo] of echoes) {
@@ -227,7 +233,7 @@ export function stage(canvas: HTMLCanvasElement) {
       g.restore()
     }
     for (const s of wires) drawWire(s, t, s === editing, cover, true)
-    if (draft) drawWire(draft, t, true, false, valid)
+    if (draft && !kit.preview) drawWire(draft, t, true, false, valid)
     for (const [id, m] of vibrations) if (t - m.time > 2) vibrations.delete(id)
     for (let i = sparks.length - 1; i >= 0; i--) {
       const p = sparks[i],
@@ -246,16 +252,19 @@ export function stage(canvas: HTMLCanvasElement) {
   return {
     resize,
     get ringing() {
-      return vibrations.size > 0
+      return vibrations.size > 0 || drums.active
     },
     render,
     splash,
-    echo(s: Strike, time: number) {
+    beat: drums.hit,
+    echo(s: Marker, time: number) {
+      if ('pad' in s) return drums.hit(s, time, true)
       const wire = { ...s.wire, id: -1 - s.wire.id }
       echoes.set(wire.id, { wire, time })
       splash({ ...s, wire }, time)
     },
     clear() {
+      drums.clear()
       echoes.clear()
       sparks.length = 0
       vibrations.clear()

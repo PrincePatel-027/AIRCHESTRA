@@ -5,14 +5,16 @@ import {
   MAX_TRACKS,
 } from '../../../contracts/constants'
 import type { Strike } from './strings'
+import type { DrumHit } from './drums'
+export type Marker = Strike | DrumHit
 
 const bar = ((60 / DEFAULT_BPM) * DEFAULT_TIME_SIG[0] * 4) / DEFAULT_TIME_SIG[1]
 export const lengths = [bar, bar * 2, bar * DEFAULT_LOOP_BARS]
 export const maxLayers = MAX_TRACKS
 export type Command = 'record' | 'pause' | 'undo' | 'clear' | 'hide'
-export type Action = { command: Command; seconds?: number } | { hit: Strike; frame: number }
+export type Action = { command: Command; seconds?: number } | { hit: Marker; frame: number }
 type Mode = 'idle' | 'armed' | 'recording' | 'playing' | 'paused'
-type Take = { samples: Float32Array; markers: Map<number, Strike[]>; count: number }
+type Take = { samples: Float32Array; markers: Map<number, Marker[]>; count: number }
 export type Status = {
   mode: Mode
   layers: number
@@ -21,11 +23,11 @@ export type Status = {
   written: number
   peaks: number[]
 }
-export type Message = Status | { echo: Strike }
+export type Message = Status | { echo: Marker }
 
 // The standalone lab copies only its own live synth into a circular buffer.
 // The playhead is an integer sample index, independent of video and browser paints.
-export function tape(rate: number, echo: (s: Strike) => void) {
+export function tape(rate: number, echo: (s: Marker) => void) {
   const takes: Take[] = []
   let mode: Mode = 'idle',
     length = 0,

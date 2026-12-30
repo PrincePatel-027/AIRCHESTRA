@@ -1,4 +1,6 @@
 import { SAMPLE_RATE } from '../../../contracts/constants'
+import { drumVoices } from './percussion'
+import type { DrumHit, Sound } from './drums'
 import type { Strike, Wire } from './strings'
 
 // A plucked string's pickup position suppresses some harmonics. High
@@ -9,6 +11,7 @@ export function instrument() {
   let muted = false
   let tap: GainNode | undefined
   type Mode = { osc: OscillatorNode; gain: GainNode; multiple: number }
+  const drums = drumVoices()
   const voices = new Map<number, Mode[]>()
   function unlock() {
     if (!ctx || ctx.state === 'closed') {
@@ -77,6 +80,7 @@ export function instrument() {
     }
   }
   function quiet() {
+    drums.stop()
     for (const id of voices.keys()) damp(id)
   }
   return {
@@ -89,6 +93,13 @@ export function instrument() {
       tap?.disconnect()
       tap = bus ? ctx?.createGain() : undefined
       if (bus) tap?.connect(bus)
+    },
+    warm(sound: Sound) {
+      if (ctx) drums.warm(sound, ctx)
+    },
+    strike(hit: DrumHit) {
+      if (!ctx || !master || (muted && !tap) || ctx.state !== 'running') return
+      return drums.play(hit, ctx, master, tap)
     },
     pluck,
     retune,
