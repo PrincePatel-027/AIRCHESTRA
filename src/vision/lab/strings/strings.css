@@ -523,3 +523,78 @@ p {
     animation: none;
   }
 }
+
+#kit {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  pointer-events: auto;
+  border: 1px solid #ffffff30;
+  border-radius: 32px;
+  padding: 4px 12px 4px 4px;
+  background: #0a0e1edb;
+  backdrop-filter: blur(12px);
+}
+#kit button {
+  width: 34px;
+  height: 34px;
+  border: none;
+  background: var(--drum);
+  color: #11141f;
+}
+#sound {
+  font: 550 14px system-ui;
+  cursor: pointer;
+  color: var(--drum);
+  margin-left: 5px;
+  height: 32px;
+  border: none;
+  background: transparent;
+}
+#sound option {
+  background: #0b0d19;
+  color: #f6f6ff;
+}
+@media (min-width: 891px) and (max-width: 1170px) {
+  #foot {
+    bottom: auto;
+    top: 91px;
+  }
+}
+@media (max-width: 700px) {
+  body.live header {
+    padding: 12px;
+  }
+  body.live .brand {
+    font-size: 0;
+  }
+  body.live .logo {
+    width: 29px;
+    height: 29px;
+  }
+  body.live #kit {
+    left: 50px;
+    transform: none;
+    padding: 3px 7px 3px 3px;
+  }
+  body.live #kit button {
+    width: 30px;
+    height: 30px;
+  }
+  #sound {
+    font-size: 13px;
+  }
+}
+@media (max-width: 390px) {
+  body.live .brand {
+    display: none;
+  }
+  body.live nav {
+    margin-left: auto;
+  }
+  body.live #kit {
+    left: 12px;
+  }
+}

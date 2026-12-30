@@ -1,6 +1,13 @@
 import workletUrl from './loop.worklet.ts?worker&url'
-import { lengths, maxLayers, type Action, type Command, type Message, type Status } from './tape'
-import type { Strike } from './strings'
+import {
+  lengths,
+  maxLayers,
+  type Action,
+  type Command,
+  type Message,
+  type Status,
+  type Marker,
+} from './tape'
 import type { instrument } from './sound'
 
 const get = (id: string) => document.getElementById(id)!
@@ -8,7 +15,7 @@ const button = (id: string) => get(id) as HTMLButtonElement
 const label = (el: HTMLElement, text: string) => {
   if (el.textContent !== text) el.textContent = text
 }
-export function loopPedal(audio: ReturnType<typeof instrument>, echo: (strike: Strike) => void) {
+export function loopPedal(audio: ReturnType<typeof instrument>, echo: (strike: Marker) => void) {
   const panel = get('loop'),
     record = button('record'),
     pause = button('loop-play'),
@@ -83,7 +90,7 @@ export function loopPedal(audio: ReturnType<typeof instrument>, echo: (strike: S
     label(
       text,
       armed
-        ? 'Pluck to start'
+        ? 'Play to start'
         : recording
           ? ((s.length - s.written) / context!.sampleRate).toFixed(1) + ' s'
           : paused
@@ -170,7 +177,7 @@ export function loopPedal(audio: ReturnType<typeof instrument>, echo: (strike: S
     suspend() {
       send({ command: 'hide' })
     },
-    mark(hit: Strike, when: number | undefined) {
+    mark(hit: Marker, when: number | undefined) {
       if (sending && when !== undefined && context)
         send({ hit, frame: Math.round(when * context.sampleRate) })
     },

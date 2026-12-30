@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { SAMPLE_RATE } from '../../../contracts/constants'
 import type { Strike } from './strings'
-import { lengths, maxLayers, tape } from './tape'
+import { lengths, maxLayers, tape, type Marker } from './tape'
 
 const marker: Strike = {
   wire: { id: 1, a: { x: 0.3, y: 0.2 }, b: { x: 0.8, y: 0.7 }, pitch: 61 },
@@ -11,7 +11,7 @@ const marker: Strike = {
   fraction: 0,
 }
 function setup(rate = 1000) {
-  const echoes: Strike[] = []
+  const echoes: Marker[] = []
   const t = tape(rate, (s) => echoes.push(s))
   let frame = 0
   const run = (n: number, signal = 0) => {
@@ -143,7 +143,7 @@ it('does not leave an empty, accidental or discarded take, and caps layers', () 
   expect(status()).toMatchObject({ mode: 'playing', layers: maxLayers })
 })
 it('keeps a four-bar period sample-aligned over five simulated minutes across uneven buffers', () => {
-  const hits: Strike[] = []
+  const hits: Marker[] = []
   const t = tape(SAMPLE_RATE, (s) => hits.push(s))
   t.command({ command: 'record' }, 0)
   const size = t.status().length
