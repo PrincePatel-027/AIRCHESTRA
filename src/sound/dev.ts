@@ -13,6 +13,7 @@ import {
   VOCAL_KEY,
   analyseCancel,
   devNotes,
+  renderWhenLoaded,
   twoBarScore,
   vocalTestClip,
   type ScoreNote,
@@ -185,8 +186,8 @@ function schedule(r: InstrumentRack, n: ScoreNote, id: string) {
   r.noteOff({ id, time: n.time + n.duration })
 }
 
-/** Builds a rack on a fresh OfflineAudioContext, loads what it can (one failure does not stop the render),
- *  schedules, renders. */
+/** Builds a rack on a fresh OfflineAudioContext, loads every wanted instrument, schedules, renders. A load failure
+ *  rejects (renderWhenLoaded), so nothing partial is rendered or played. */
 async function renderOffline(
   seconds: number,
   build: (r: InstrumentRack) => void,
@@ -194,23 +195,15 @@ async function renderOffline(
 ) {
   const offline = new OfflineAudioContext(2, Math.ceil(seconds * SAMPLE_RATE), SAMPLE_RATE)
   const r = await createInstruments(offline)
-  const results = await Promise.allSettled(want.map((id) => r.load([id])))
-  results.forEach((res, i) => {
-    if (res.status === 'rejected') log(`offline: ${want[i]} not loaded (${String(res.reason)})`)
-  })
-  build(r)
   const t0 = performance.now()
-  const buffer = await offline.startRendering()
+  const buffer = await renderWhenLoaded(offline, r, want, build)
   log(
-    `offline: rendered ${seconds.toFixed(2)} s in ${(performance.now() - t0).toFixed(0)} ms (plain OfflineAudioContext.startRendering)`,
+    `offline: loaded and rendered ${seconds.toFixed(2)} s in ${(performance.now() - t0).toFixed(0)} ms (plain OfflineAudioContext.startRendering)`,
   )
-  r.dispose()
   return buffer
 }
 
-$<HTMLButtonElement>('offline').addEventListener('click', async () => {
-  if (!ctx) return
-  const live = ctx
+async function runOffline(live: AudioContext) {
   const score = twoBarScore(DEFAULT_BPM)
   const mix = await renderOffline(
     score.end + 1,
@@ -249,6 +242,13 @@ $<HTMLButtonElement>('offline').addEventListener('click', async () => {
   source.connect(live.destination)
   source.start()
   log('offline: playing the two-bar render')
+}
+
+$<HTMLButtonElement>('offline').addEventListener('click', () => {
+  if (!ctx) return
+  runOffline(ctx).catch((error: unknown) =>
+    log(`offline: ${error instanceof Error ? error.message : String(error)}; nothing played`),
+  )
 })
 
 $<HTMLButtonElement>('start').addEventListener('click', () => {

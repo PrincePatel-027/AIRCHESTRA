@@ -27,7 +27,7 @@ const loader = vi.hoisted(() => ({
 }))
 vi.mock('./loader', () => loader)
 
-const { buildRack, CEILING, CONTROL_SMOOTH_S, LIMITER, ceilingCurve } = await import('./rack')
+const { buildRack, CEILING, CONTROL_SMOOTH_S, ceilingCurve } = await import('./rack')
 const { createInstruments } = await import('./index')
 
 beforeEach(() => {
@@ -98,8 +98,12 @@ describe('createInstruments: context', () => {
       expect(ceiling.connect).toHaveBeenCalledWith(output)
       expect(ceiling.oversample).toBe('none')
       expect(ceiling.curve).toEqual(ceilingCurve())
-      expect(limiter.threshold.value).toBe(LIMITER.threshold)
-      expect(limiter.ratio.value).toBe(LIMITER.ratio)
+      // TECH_SPEC 9.2: threshold -3 dB, knee 0, ratio 20, attack 3 ms, release 250 ms (literal, not LIMITER).
+      expect(limiter.threshold.value).toBe(-3)
+      expect(limiter.knee.value).toBe(0)
+      expect(limiter.ratio.value).toBe(20)
+      expect(limiter.attack.value).toBe(0.003)
+      expect(limiter.release.value).toBe(0.25)
       expect(master.connect).toHaveBeenCalledWith(limiter)
       for (const channel of channels) expect(channel.connect).toHaveBeenCalledWith(master)
     },

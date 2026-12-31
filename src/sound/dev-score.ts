@@ -1,5 +1,6 @@
 // Pure parts of the L2 dev page (src/sound/dev.html): key map, the two-bar offline score, the cancel check.
 import { DEFAULT_KEY, DEFAULT_SCALE, GHOST_FADE_MS } from '../contracts/constants'
+import type { InstrumentRack } from '../contracts/api'
 import { INSTRUMENTS, degreeToMidi } from '../contracts/instruments'
 import type { Midi, PlayableInstrumentId, Seconds, Velocity } from '../contracts/types'
 
@@ -181,5 +182,28 @@ export function analyseCancel(samples: Float32Array, sampleRate: number): Cancel
     noteStep,
     click: fadeStep > 2 * noteStep,
     sounded: peak(faded.time + delay, cancel) > 0,
+  }
+}
+
+/** The offline render gate (review of PR #15): load every requested instrument, then schedule and render. Any load
+ *  failure aborts the render, so a partial, theremin-only or silent mix is never scheduled, labelled or played as
+ *  the two-bar or cancel check. The rack is disposed either way. */
+export async function renderWhenLoaded<R extends Pick<InstrumentRack, 'load' | 'dispose'>>(
+  ctx: Pick<OfflineAudioContext, 'startRendering'>,
+  rack: R,
+  want: readonly PlayableInstrumentId[],
+  build: (r: R) => void,
+): Promise<AudioBuffer> {
+  try {
+    const results = await Promise.allSettled(want.map((id) => rack.load([id])))
+    const failed = want.flatMap((id, i) => {
+      const result = results[i]
+      return result.status === 'rejected' ? [`${id} (${String(result.reason)})`] : []
+    })
+    if (failed.length > 0) throw new Error(`render aborted, not loaded: ${failed.join(', ')}`)
+    build(rack)
+    return await ctx.startRendering()
+  } finally {
+    rack.dispose()
   }
 }

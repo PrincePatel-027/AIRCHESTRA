@@ -112,8 +112,8 @@ export async function buildRack(ctx: BaseAudioContext, options: RackOptions = {}
       if (failed) throw failed.reason
     },
     noteOn(e) {
-      // shortcut: MAX_VOICES stealing is not built yet (TECH_SPEC 9.2); a note of an instrument that is not
-      // ready, or whose set has no file for the note, stays silent.
+      // A note of an instrument that is not ready, or whose set has no file for the note, stays silent.
+      // voices.add() steals the oldest voice past MAX_VOICES (TECH_SPEC 9.2).
       if (e.instrument === 'vocal') return
       const set = sets.get(e.instrument)
       if (e.instrument === 'theremin') {

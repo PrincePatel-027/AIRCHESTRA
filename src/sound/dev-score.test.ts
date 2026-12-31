@@ -1,6 +1,7 @@
 // The dev page's pure parts: key map, two-bar score and the offline cancel check (TASKS L2 done-when).
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { GHOST_FADE_MS } from '../contracts/constants'
+import type { InstrumentId } from '../contracts/types'
 import {
   CANCEL_CHECK,
   DEV_INSTRUMENTS,
@@ -9,6 +10,7 @@ import {
   VOCAL_CLIP,
   VOCAL_KEY,
   devNotes,
+  renderWhenLoaded,
   twoBarScore,
   vocalTestClip,
 } from './dev-score'
@@ -34,6 +36,41 @@ describe('vocalTestClip', () => {
 
   it('its key is free: not one of the note letters', () => {
     expect(LETTERS.includes(VOCAL_KEY)).toBe(false)
+  })
+})
+
+describe('renderWhenLoaded: the offline render needs every requested instrument', () => {
+  function setup(failing: InstrumentId[]) {
+    const rendered = { kind: 'buffer' } as unknown as AudioBuffer
+    const ctx = { startRendering: vi.fn(async () => rendered) }
+    const rack = {
+      load: vi.fn(async ([id]: InstrumentId[]) => {
+        if (failing.includes(id)) throw new Error(`${id}: sample not found`)
+      }),
+      dispose: vi.fn(),
+    }
+    return { rendered, ctx, rack, build: vi.fn() }
+  }
+
+  it('one failed load aborts: nothing is scheduled or rendered, the error names it, the rack is disposed', async () => {
+    const { ctx, rack, build } = setup(['sitar'])
+    await expect(renderWhenLoaded(ctx, rack, DEV_INSTRUMENTS, build)).rejects.toThrow(
+      'render aborted, not loaded: sitar (Error: sitar: sample not found)',
+    )
+    expect(rack.load).toHaveBeenCalledTimes(DEV_INSTRUMENTS.length)
+    expect(build).not.toHaveBeenCalled()
+    expect(ctx.startRendering).not.toHaveBeenCalled()
+    expect(rack.dispose).toHaveBeenCalledTimes(1)
+  })
+
+  it('all loaded: schedules once, then renders and returns the buffer', async () => {
+    const { rendered, ctx, rack, build } = setup([])
+    await expect(renderWhenLoaded(ctx, rack, DEV_INSTRUMENTS, build)).resolves.toBe(rendered)
+    expect(build).toHaveBeenCalledWith(rack)
+    expect(build.mock.invocationCallOrder[0]).toBeLessThan(
+      ctx.startRendering.mock.invocationCallOrder[0],
+    )
+    expect(rack.dispose).toHaveBeenCalledTimes(1)
   })
 })
 
