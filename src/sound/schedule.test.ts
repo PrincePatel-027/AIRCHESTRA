@@ -3,6 +3,7 @@ import { GHOST_FADE_MS } from '../contracts/constants'
 import type { InstrumentId } from '../contracts/types'
 import {
   BEND_SMOOTH_S,
+  MAX_VOICES,
   VEL_GAIN_FLOOR,
   createVoiceTable,
   noteGain,
@@ -214,6 +215,22 @@ describe('voice table', () => {
     voices.cancel({ id: 'n1', time: 2 })
     expect(voice.stop).not.toHaveBeenCalled()
     expect(voices.size).toBe(0)
+  })
+
+  it('MAX_VOICES is 32: voice 33 steals the oldest; one not started yet is stopped at its start, unheard', () => {
+    expect(MAX_VOICES).toBe(32)
+    const { voices } = table(0)
+    const made = Array.from({ length: 33 }, (_, i) => fakeVoice(`n${i}`, 1 + i))
+    for (const { voice } of made.slice(0, 32)) voices.add(voice)
+    expect(voices.size).toBe(32)
+    voices.add(made[32].voice)
+    expect(voices.size).toBe(32)
+    expect(made[0].voice.stop).toHaveBeenCalledWith(1)
+    expect(made[0].gain.linearRampToValueAtTime).not.toHaveBeenCalled()
+    expect(made.slice(1).every(({ voice }) => voice.stop.mock.calls.length === 0)).toBe(true)
+    // Re-adding a held id replaces it in place and steals nothing.
+    voices.add(made[32].voice)
+    expect(made[1].voice.stop).not.toHaveBeenCalled()
   })
 
   it('a voice without detune ignores bends', () => {
