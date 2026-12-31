@@ -218,6 +218,14 @@ export function percussion(strike: (s: DrumHit) => void) {
     }
   }
   return {
+    snapshot() {
+      return { pads: [...pads], next }
+    },
+    restore(saved: Pad[], serial: number) {
+      reset()
+      pads.splice(0, pads.length, ...saved)
+      next = serial
+    },
     pads,
     mallets,
     atPoint,

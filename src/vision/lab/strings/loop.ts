@@ -9,6 +9,7 @@ import {
   type Marker,
 } from './tape'
 import type { instrument } from './sound'
+import { pack, type Layer, type Loaded } from './projects'
 import { wavDownload } from './save'
 
 const get = (id: string) => document.getElementById(id)!
@@ -20,6 +21,7 @@ export function loopPedal(
   audio: ReturnType<typeof instrument>,
   echo: (strike: Marker) => void,
   notify: (message: string) => void,
+  edited: () => void,
 ) {
   const wav = wavDownload(notify)
   const panel = get('loop'),
@@ -35,6 +37,18 @@ export function loopPedal(
     context: AudioContext | undefined,
     node: AudioWorkletNode | undefined
   let sending = false
+  let session = 0
+  let layers: Layer[] = []
+  let queued: Loaded | undefined
+  function install() {
+    if (!node) return
+    const restore = queued?.takes ?? []
+    node.port.postMessage(
+      { session, restore, peaks: queued?.peaks ?? [] },
+      restore.map((t) => t.samples.buffer),
+    )
+    queued = undefined
+  }
   function paint(s: Status) {
     const { width, height } = meter
     const recording = s.mode === 'recording'
@@ -59,6 +73,10 @@ export function loopPedal(
     g.fillRect(cursor, 0, 3, height)
   }
   function update(s: Status) {
+    if (s.layers < layers.length) {
+      layers.length = s.layers
+      edited()
+    }
     const previous = state
     state = s
     const armed = s.mode === 'armed',
@@ -153,7 +171,11 @@ export function loopPedal(
       node.connect(output)
       node.onprocessorerror = fail
       node.port.onmessage = ({ data }: MessageEvent<Message>) => {
-        if ('request' in data) wav.receive(data.request, data.mix)
+        if (data.session !== session) return
+        if ('take' in data) {
+          layers.push(pack(data.take))
+          edited()
+        } else if ('request' in data) wav.receive(data.request, data.mix)
         else if ('echo' in data) {
           if (!panel.hidden) echo(data.echo)
         } else {
@@ -161,7 +183,7 @@ export function loopPedal(
           if (panel.hidden && document.body.classList.contains('live')) panel.hidden = false
         }
       }
-      send({ command: 'clear' })
+      install()
     } catch {
       if (ctx === context) fail()
     }
@@ -175,15 +197,35 @@ export function loopPedal(
   pause.onclick = () => control('pause')
   undo.onclick = () => control('undo')
   return {
+    get busy() {
+      return sending || state?.mode === 'armed' || state?.mode === 'recording'
+    },
+    layers() {
+      return [...layers]
+    },
+    load(doc?: Loaded) {
+      session++
+      wav.close()
+      sending = false
+      audio.capture()
+      state = undefined
+      panel.hidden = true
+      layers = doc ? [...doc.data.layers] : []
+      queued = doc
+      install()
+    },
     open() {
       const ctx = audio.unlock()
       if (state && ctx === context) panel.hidden = false
       else void connect(ctx, audio.output())
     },
     close() {
+      session++
+      layers = []
+      queued = undefined
+      state = undefined
       wav.close()
       panel.hidden = true
-      if (context?.state === 'closed') state = undefined
       get('loop-error').hidden = true
       audio.capture()
       sending = false

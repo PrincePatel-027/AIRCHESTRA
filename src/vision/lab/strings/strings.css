@@ -683,3 +683,222 @@ body:not(.live) #wav {
     top: 57px;
   }
 }
+
+nav #projects {
+  width: auto;
+  padding: 0 15px;
+  gap: 8px;
+}
+#projects[data-save='Saved on this browser'] svg {
+  color: #9df3dc;
+}
+#projects[data-save='Saving…'] svg {
+  color: #f3cf9a;
+}
+#projects[data-save='error'] svg {
+  color: #ff949c;
+}
+#resume {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin: 0 auto 14px;
+  font-size: 14px;
+  color: #b8ecd9;
+}
+#resume-name {
+  max-width: 55vw;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#fresh {
+  padding: 6px 12px;
+  font-size: 13px;
+}
+#project-warning {
+  position: absolute;
+  z-index: 4;
+  max-width: min(94vw, 540px);
+  top: 115px;
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+  background: #301f22f2;
+  border-radius: 14px;
+  color: #ffccc8;
+  padding: 9px 15px;
+  font-size: 13px;
+  pointer-events: none;
+}
+#shelf {
+  color: #f5f6ff;
+  width: min(456px, 94vw);
+  max-height: 90dvh;
+  border: 1px solid #ffffff29;
+  background: linear-gradient(145deg, #151b2a, #0c0e19 55%);
+  border-radius: 24px;
+  padding: clamp(18px, 4vw, 26px);
+  box-shadow: 0 20px 80px #0007;
+}
+#shelf::backdrop {
+  background: #030510a6;
+  backdrop-filter: blur(9px);
+}
+.shelf-title,
+.shelf-actions,
+#project-list > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.shelf-title,
+#project-list > div {
+  justify-content: space-between;
+}
+#project-heading {
+  font-size: 26px;
+  letter-spacing: -0.04em;
+  font-weight: 580;
+  margin: 0;
+}
+#shelf p {
+  padding: 0;
+  font-size: 14px;
+  margin: 8px 0;
+}
+#shelf button {
+  font-size: 14px;
+  padding: 9px 14px;
+}
+#shelf #close-projects {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+}
+#shelf label,
+#shelf h3 {
+  display: block;
+  font-size: 13px;
+  font-weight: 560;
+  margin: 22px 0 8px;
+  color: #e0e2ef;
+}
+#project-name {
+  font: inherit;
+  width: 100%;
+  border-radius: 11px;
+  background: #080b17;
+  border: 1px solid #ffffff32;
+  padding: 10px 13px;
+  color: white;
+  user-select: text;
+  -webkit-user-select: text;
+}
+#project-name:focus-visible {
+  outline: 1px solid #89eddd;
+}
+.shelf-actions {
+  margin: 12px 0;
+}
+#shelf #save-project {
+  background: #a1f0dd;
+  color: #041825;
+  border: 0;
+}
+#project-list {
+  color: #aeb3ca;
+  font-size: 13px;
+}
+#project-list > div {
+  border-top: 1px solid #ffffff15;
+  padding: 8px 0;
+  min-height: 58px;
+}
+#shelf .load-project {
+  flex: 1;
+  min-width: 0;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 3px;
+  text-align: left;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+}
+#shelf .load-project:hover:not(:disabled) {
+  background: #ffffff0b;
+}
+.load-project:disabled {
+  cursor: default;
+  transform: none;
+  color: #a1f0dd;
+}
+.load-project strong {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 15px;
+  font-weight: 550;
+}
+#project-list small {
+  font-size: 12px;
+  color: #a8b0c9;
+}
+#shelf .delete-project {
+  border: 0;
+  color: #eeb7bd;
+  font-size: 12px;
+  background: transparent;
+  padding: 6px;
+}
+#shelf .delete-project:hover {
+  background: #ff898915;
+}
+#shelf .shelf-note {
+  font-size: 12px;
+  color: #959eb7;
+  margin: 18px 0 0;
+}
+#shelf[aria-busy] {
+  cursor: progress;
+}
+@media (max-width: 920px) {
+  nav #projects {
+    width: 42px;
+    padding: 0;
+  }
+  nav #projects span {
+    display: none;
+  }
+}
+@media (max-width: 560px) {
+  nav #projects {
+    width: 34px;
+  }
+  #project-warning {
+    top: 108px;
+    width: 90vw;
+  }
+  #resume {
+    font-size: 12px;
+  }
+}
+@media (max-width: 350px) {
+  body.live nav {
+    gap: 3px;
+  }
+  body.live nav button,
+  body.live nav #projects {
+    width: 30px;
+    height: 30px;
+  }
+}
+@media (max-height: 560px) {
+  #resume {
+    margin-bottom: 4px;
+  }
+}

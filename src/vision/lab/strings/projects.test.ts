@@ -1,0 +1,161 @@
+import { expect, it } from 'vitest'
+import { SAMPLE_RATE } from '../../../contracts/constants'
+import { percussion, type DrumHit } from './drums'
+import { describe, pack, unpack, type Layer, type Project } from './projects'
+import { strings } from './strings'
+import { lengths, tape, type Marker } from './tape'
+
+const frames = 16384
+const hit: DrumHit = {
+  pad: { id: 2, center: { x: 0.33, y: 0.67 }, radius: 0.1, sound: 'kick' },
+  at: { x: 0.36, y: 0.68 },
+  speed: 0.72,
+  rim: false,
+}
+function session(layers: Layer[] = []) {
+  const data: Project = {
+    v: 1,
+    rate: SAMPLE_RATE,
+    nextWire: 0,
+    wires: [],
+    pads: [hit.pad],
+    nextPad: 3,
+    order: ['pad'],
+    duration: lengths[0],
+    sound: 'snare',
+    cycles: 2,
+    layers,
+  }
+  return { data, meta: describe(data, 'Session') }
+}
+function recorder() {
+  const layers: Layer[] = []
+  const echoes: Marker[] = []
+  const t = tape(
+    SAMPLE_RATE,
+    (m) => echoes.push(m),
+    (take) => {
+      const copy = structuredClone(take, { transfer: [take.samples.buffer] })
+      layers.push(pack(copy))
+    },
+  )
+  const record = () => t.command({ command: 'record', seconds: lengths[0] }, 0)
+  function play(n: number, level: number) {
+    t.command({ hit, frame: 0 }, 0)
+    t.render(new Float32Array(n).fill(level), new Float32Array(n))
+  }
+  function mix() {
+    const out = new Float32Array(frames)
+    const step = t.mixdown(out)!
+    for (let i = 0; i < frames; i += 2048) if (step()) return out
+    throw new Error('Mix did not finish')
+  }
+  return { t, layers, echoes, record, play, mix }
+}
+
+it('restores the exact mix paused, preserves hit cues and undoes only the overdub', async () => {
+  const r = recorder()
+  r.record()
+  r.play(frames, 0.2)
+  r.record()
+  const first = r.mix()
+  r.record()
+  r.play(frames, 0.5)
+  const both = r.mix()
+  expect(both[150]).toBeGreaterThan(first[150])
+  const saved = session(r.layers)
+  // Recorded drum cues survive removing the drum itself.
+  saved.data.pads = []
+  saved.data.order = []
+  const doc = await unpack(saved)
+  const reopened = recorder()
+  reopened.t.restore(doc.takes, doc.peaks)
+  const silence = new Float32Array(128).fill(1)
+  reopened.t.render(undefined, silence)
+  expect(silence.every((x) => x === 0)).toBe(true)
+  expect(reopened.t.status()).toMatchObject({
+    mode: 'paused',
+    layers: 2,
+    cursor: 0,
+    length: frames,
+  })
+  expect(Math.max(...reopened.t.status().peaks)).toBeGreaterThan(0)
+  expect(reopened.mix().every((v, i) => v === both[i])).toBe(true)
+  reopened.t.command({ command: 'pause' }, 0)
+  reopened.t.render(undefined, silence)
+  expect(reopened.echoes).toEqual([hit, hit])
+  reopened.t.command({ command: 'undo' }, 0)
+  expect(reopened.mix().every((v, i) => v === first[i])).toBe(true)
+  reopened.record()
+  reopened.play(frames, 0.8)
+  expect(reopened.t.status().layers).toBe(2)
+})
+
+it('omits future visual markers from a manually shortened take', async () => {
+  const r = recorder()
+  r.record()
+  r.play(frames, 0.5)
+  r.t.command({ hit, frame: 128 }, 0)
+  r.record()
+  const doc = await unpack(session(r.layers))
+  expect(doc.takes[0].samples.length).toBe(frames)
+  expect([...doc.takes[0].markers.keys()]).toEqual([0])
+})
+
+it('never saves a cancelled or interrupted recording', () => {
+  const r = recorder()
+  r.record()
+  r.play(100, 0.1)
+  r.record()
+  r.record()
+  r.play(frames, 0.8)
+  r.t.command({ command: 'hide' }, 0)
+  expect(r.layers).toHaveLength(0)
+})
+
+it('restores an instruments-only stage without reusing old cue identifiers', async () => {
+  const saved = session()
+  const scene = strings(() => {})
+  const kit = percussion(() => {})
+  const seed = () => scene.seed({ x: 0.15, y: 0.5 }, { x: 0.6, y: 0.7 })
+  seed()
+  seed()
+  scene.undo()
+  const { wires, next } = scene.snapshot()
+  Object.assign(saved.data, { wires, nextWire: next, order: ['pad', 'wire'] })
+  scene.clear()
+  const { data, takes } = await unpack(saved)
+  expect(takes).toHaveLength(0)
+  scene.restore(data.wires, data.nextWire)
+  kit.restore(data.pads, data.nextPad)
+  expect(data.order).toEqual(['pad', 'wire'])
+  seed()
+  kit.add(data.sound)
+  expect(scene.wires.map((w) => w.id)).toEqual([0, 2])
+  expect(kit.pads.map((p) => [p.id, p.sound])).toEqual([
+    [2, 'kick'],
+    [3, 'snare'],
+  ])
+})
+
+it('rejects unsupported schemas, invalid layouts and inconsistent audio lengths', async () => {
+  const r = recorder()
+  r.record()
+  r.play(frames, 0.3)
+  r.record()
+  const a = session(r.layers)
+  await expect(unpack({ ...a, data: { ...a.data, v: 2 } as unknown as Project })).rejects.toThrow()
+  await expect(unpack({ ...a, data: { ...a.data, order: ['wire'] } })).rejects.toThrow()
+  await expect(unpack({ ...a, data: { ...a.data, rate: 44100 } })).rejects.toThrow()
+  const b = { ...r.layers[0], audio: new Blob([new Float32Array(frames - 1)]) }
+  await expect(unpack(session([...r.layers, b]))).rejects.toThrow()
+})
+
+it('rejects invalid cue positions and nonfinite samples before restore', async () => {
+  const samples = new Float32Array(frames)
+  const layer = pack({ samples, markers: new Map(), count: 0 })
+  layer.markers.set(-1, [hit])
+  await expect(unpack(session([layer]))).rejects.toThrow()
+  samples[20] = NaN
+  await expect(unpack(session([pack({ samples, markers: new Map(), count: 0 })]))).rejects.toThrow()
+})
