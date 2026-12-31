@@ -91,9 +91,15 @@ export function mountUI(
   `
   root.append(status)
 
-  // L6.4 keyboard fallback (non-visual): one listener set per page, replaced on a remount.
-  keyboard?.stop()
-  keyboard = startKeyboard({ ctx: retainedDependencies.ctx, target: window })
+  // L6.4 keyboard fallback (non-visual): one handle for the page lifetime, so a remount keeps the
+  // selected instrument and adds no second listener set. A hidden tab releases held keys.
+  if (!keyboard) {
+    const handle = startKeyboard({ ctx: retainedDependencies.ctx, target: window })
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) handle.releaseAll(performance.now())
+    })
+    keyboard = handle
+  }
 
   void retainedDependencies.ctx
   void retainedDependencies.studio

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Studio, Voice } from '../contracts/api'
 
@@ -235,7 +235,15 @@ describe('startKeyboard', () => {
   })
 
   it.each([
-    ['input', { tagName: 'INPUT', isContentEditable: false, closest: () => null }],
+    [
+      'text input',
+      { tagName: 'INPUT', type: 'text', isContentEditable: false, closest: () => null },
+    ],
+    [
+      'email input',
+      { tagName: 'INPUT', type: 'email', isContentEditable: false, closest: () => null },
+    ],
+    ['input with no type', { tagName: 'INPUT', isContentEditable: false, closest: () => null }],
     ['select', { tagName: 'SELECT', isContentEditable: false, closest: () => null }],
     ['textarea', { tagName: 'TEXTAREA', isContentEditable: false, closest: () => null }],
     ['contenteditable', { tagName: 'DIV', isContentEditable: true, closest: () => null }],
@@ -243,6 +251,20 @@ describe('startKeyboard', () => {
   ])('ignores keys while focus is in a %s', (_name, focused) => {
     start()
     down('KeyA', { target: focused })
+    expect(ons).toEqual([])
+  })
+
+  it.each(['range', 'checkbox', 'radio'])('plays one note while a %s input has focus', (type) => {
+    start()
+    const focused = { tagName: 'INPUT', type, isContentEditable: false, closest: () => null }
+    down('KeyA', { target: focused })
+    down('ArrowUp', { target: focused }) // still reserved
+    expect(ons.map((e) => e.note)).toEqual([63])
+  })
+
+  it('ignores a key pressed during IME composition', () => {
+    start()
+    down('KeyA', { isComposing: true })
     expect(ons).toEqual([])
   })
 
@@ -342,7 +364,49 @@ describe('mountUI wiring (jsdom window and elements)', () => {
 
   afterEach(() => {
     window.dispatchEvent(new Event('blur')) // release anything a failed test left held
+    bus.emit('instrument:select', { instrument: 'tabla' }) // the page-lifetime handle keeps it
+    vi.restoreAllMocks()
     document.body.replaceChildren()
+  })
+
+  it('keeps the selected instrument across remounts', () => {
+    mount()
+    bus.emit('instrument:select', { instrument: 'drumkit' })
+    mount()
+    mount()
+    press(window, 'keydown', 'KeyA')
+    press(window, 'keyup', 'KeyA')
+    expect(ons.map((e) => [e.instrument, e.note])).toEqual([['drumkit', 49]])
+    expect(offs.map((e) => e.id)).toEqual([ons[0].id])
+  })
+
+  it('releases held keys when the tab is hidden, and ignores their later key-up', () => {
+    mount()
+    press(window, 'keydown', 'KeyA')
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    vi.spyOn(performance, 'now').mockReturnValue(3000)
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(offs).toEqual([{ id: ons[0].id, time: perfToAudio(ctx, 3000) }])
+    expect(offs[0].time).toBe(6)
+    press(window, 'keyup', 'KeyA')
+    expect(offs).toHaveLength(1)
+  })
+
+  it('does not release held keys when the tab becomes visible', () => {
+    mount()
+    press(window, 'keydown', 'KeyA')
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(offs).toEqual([])
+  })
+
+  it('plays from a focused range input', () => {
+    const root = mount()
+    const range = document.createElement('input')
+    range.type = 'range'
+    root.append(range)
+    press(range, 'keydown', 'KeyA')
+    expect(ons.map((e) => e.note)).toEqual([63])
   })
 
   it('plays tabla from a key on the window and releases it on key-up, once after a remount', () => {

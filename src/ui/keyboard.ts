@@ -103,9 +103,22 @@ export interface KeyboardHandle {
 
 interface ElementLike {
   tagName?: unknown
+  type?: unknown
   isContentEditable?: unknown
   closest?: unknown
 }
+
+// <input> types that take typed text. Range, checkbox, radio and button inputs do not block.
+const TEXT_INPUT_TYPES: readonly string[] = [
+  '',
+  'text',
+  'search',
+  'email',
+  'url',
+  'tel',
+  'password',
+  'number',
+]
 
 // Keys are ignored only in a text field, select, textarea, contenteditable element or modal (P5b).
 // A focused button does not block them.
@@ -113,7 +126,11 @@ function blocksKeys(target: unknown): boolean {
   if (typeof target !== 'object' || target === null) return false
   const el = target as ElementLike
   const tag = typeof el.tagName === 'string' ? el.tagName.toUpperCase() : ''
-  if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return true
+  if (tag === 'INPUT') {
+    const type = typeof el.type === 'string' ? el.type.toLowerCase() : ''
+    if (TEXT_INPUT_TYPES.includes(type)) return true
+  }
+  if (tag === 'SELECT' || tag === 'TEXTAREA') return true
   if (el.isContentEditable === true) return true
   if (typeof el.closest === 'function') {
     const closest = el.closest as (selector: string) => unknown
