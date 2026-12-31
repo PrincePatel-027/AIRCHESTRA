@@ -1,6 +1,9 @@
 // L0 stub, replaced by L6
 import type { Studio, Voice } from '../contracts/api'
 import type { StartMode } from '../contracts/types'
+import { startKeyboard, type KeyboardHandle } from './keyboard'
+
+let keyboard: KeyboardHandle | undefined
 
 let mountedDependencies:
   | {
@@ -87,6 +90,10 @@ export function mountUI(
     <p>Microphone: ${retainedDependencies.media.mic ? 'on' : 'off'}</p>
   `
   root.append(status)
+
+  // L6.4 keyboard fallback (non-visual): one listener set per page, replaced on a remount.
+  keyboard?.stop()
+  keyboard = startKeyboard({ ctx: retainedDependencies.ctx, target: window })
 
   void retainedDependencies.ctx
   void retainedDependencies.studio
