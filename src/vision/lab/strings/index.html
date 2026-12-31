@@ -124,6 +124,19 @@
       </p>
     </dialog>
     <div id="loop" role="group" aria-label="Live loop" hidden>
+      <button
+        id="rhythm-open"
+        title="Rhythm (R)"
+        aria-label="Rhythm"
+        aria-expanded="false"
+        aria-controls="rhythm"
+        aria-keyshortcuts="R"
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 20 10 3h4l6 17ZM6 16h12M12 16l7-12M15 7l4 2" />
+        </svg>
+        <span>Rhythm</span>
+      </button>
       <button id="record" aria-keyshortcuts="L">
         <i aria-hidden="true"></i><span id="loop-action">Record loop</span><kbd>L</kbd>
       </button>
@@ -181,6 +194,51 @@
         <option value="8">8×</option>
       </select>
     </div>
+    <aside id="rhythm" hidden aria-labelledby="rhythm-title">
+      <div class="mix-head">
+        <h2 id="rhythm-title">Rhythm</h2>
+        <button id="close-rhythm" title="Close rhythm (Esc)" aria-label="Close rhythm">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+        </button>
+      </div>
+      <div class="rhythm-modes" role="group" aria-label="Loop timing">
+        <button id="free" aria-pressed="true">Free</button>
+        <button id="sync" aria-pressed="false">Sync</button>
+      </div>
+      <div id="timing" hidden>
+        <div class="tempo-row">
+          <label for="bpm">Tempo</label>
+          <div>
+            <button id="slower" aria-label="Lower tempo">−</button>
+            <input type="number" id="bpm" step="1" inputmode="numeric" aria-label="Tempo in BPM" />
+            <span>BPM</span>
+            <button id="faster" aria-label="Raise tempo">+</button>
+          </div>
+        </div>
+        <input id="tempo-slider" type="range" step="1" aria-label="Tempo slider" />
+        <div class="tempo-row">
+          <label for="bars">Loop</label>
+          <select id="bars"></select>
+          <button id="click" aria-pressed="true">Metronome</button>
+        </div>
+        <div class="tempo-row">
+          <label for="strength">Snap to 1/16</label
+          ><output for="strength" id="snap-output">Off</output>
+        </div>
+        <input
+          id="strength"
+          min="0"
+          max="100"
+          step="1"
+          value="0"
+          type="range"
+          aria-label="Snap strength"
+        />
+      </div>
+      <p id="rhythm-help"></p>
+    </aside>
+    <div id="count-in" hidden aria-live="polite"></div>
+    <div id="beat-lights" hidden aria-hidden="true"><i></i><i></i><i></i><i></i></div>
     <aside id="mixer" aria-labelledby="mixer-title" hidden>
       <div class="mix-head">
         <h2 id="mixer-title">Mixer</h2>

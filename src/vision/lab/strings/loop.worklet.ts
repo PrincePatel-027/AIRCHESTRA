@@ -22,7 +22,7 @@ class StringLoop extends AudioWorkletProcessor {
       if ('restore' in data) {
         this.job = undefined
         this.session = data.session
-        this.engine.restore(data.restore, data.peaks)
+        this.engine.restore(data.restore, data.peaks, data.rhythm)
         this.report()
         return
       }
@@ -34,21 +34,24 @@ class StringLoop extends AudioWorkletProcessor {
       }
       if ('command' in data && data.command === 'clear') this.job = undefined
       this.engine.command(data, currentFrame)
-      if (!('hit' in data)) this.report()
+      if (!('hit' in data)) this.report('command' in data && data.command === 'record')
     }
   }
-  private report() {
-    this.port.postMessage({ ...this.engine.status(true), session: this.session })
+  private report(arming = false) {
+    const status = this.engine.status(true)
+    const captureAt = arming && status.lead ? (currentFrame + status.lead) / sampleRate : undefined
+    this.port.postMessage({ ...status, captureAt, session: this.session })
     this.nextUpdate = currentFrame + sampleRate / 30
   }
   process(inputs: Float32Array[][], outputs: Float32Array[][]) {
+    const active = this.engine.active()
     this.engine.render(inputs[0]?.[0], outputs[0][0])
     if (this.job?.advance()) {
       const { data } = this.job
       this.job = undefined
       this.port.postMessage({ ...data, session: this.session }, [data.mix.buffer])
     }
-    if (currentFrame >= this.nextUpdate && this.engine.active()) this.report()
+    if (active && (!this.engine.active() || currentFrame >= this.nextUpdate)) this.report()
     return true
   }
 }

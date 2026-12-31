@@ -72,7 +72,7 @@ function snapshot(): Project {
   const strings = scene.snapshot(),
     drums = kit.snapshot()
   return {
-    v: 2,
+    ...(pedal.rhythm.sync ? { v: 3 as const, rhythm: pedal.rhythm } : { v: 2 as const }),
     rate: SAMPLE_RATE,
     wires: strings.wires,
     pads: drums.pads,
@@ -105,7 +105,7 @@ function replace(doc?: Loaded) {
   colorKit()
 }
 const projects = shelf({ snapshot, replace, reset: resetInput, busy: () => pedal.busy, notify })
-duration.onchange = cycles.onchange = () => void projects.save()
+cycles.onchange = () => void projects.save()
 
 const write = (el: HTMLElement, s: string) => {
   if (el.textContent !== s) el.textContent = s
@@ -512,7 +512,7 @@ document.addEventListener('fullscreenchange', () => {
   get('full').setAttribute('aria-label', label)
 })
 window.addEventListener('keydown', (e) => {
-  if (projects.visible || pedal.mixerKey(e)) return
+  if (projects.visible || pedal.panelKey(e)) return
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
     e.preventDefault()
     if (!e.repeat) projects.show()

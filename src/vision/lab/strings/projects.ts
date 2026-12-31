@@ -3,6 +3,7 @@ import { SAMPLE_RATE } from '../../../contracts/constants'
 import { sounds, type Pad, type Sound } from './drums'
 import { LIMIT, type Point, type Wire } from './strings'
 import { lengths, maxLayers, type Take, type Marker } from './tape'
+import { barOptions, beatsPerBar, validRhythm, period, type Rhythm } from './rhythm'
 import { isChannel, levels, type Channel } from './mix'
 
 // A standalone stage saves its own captured sound, not production Studio notes.
@@ -19,7 +20,7 @@ export type Layout = {
   duration: number
   cycles: number
 }
-type Current = Layout & { v: 2; rate: number; layers: Layer[] }
+type Current = Layout & { rate: number; layers: Layer[] } & ({ v: 2 } | { v: 3; rhythm: Rhythm })
 export type Project = Current | (Layout & { v: 1; rate: number; layers: OriginalLayer[] })
 export type Meta = {
   id: string
@@ -50,7 +51,10 @@ export function describe(data: Project, name: string, id = crypto.randomUUID() a
     revision: crypto.randomUUID(),
     updated: Date.now(),
     count: data.layers.length,
-    seconds: (data.layers[0]?.audio.size ?? 0) / 4 / data.rate,
+    seconds:
+      data.v === 3 && data.layers.length
+        ? period(data.rate, data.rhythm) / data.rate
+        : (data.layers[0]?.audio.size ?? 0) / 4 / data.rate,
   }
 }
 const index = 'stage:m:'
@@ -175,7 +179,7 @@ function marker(m: Marker, d: Layout) {
 // Validate the entire candidate before touching a running performance.
 export async function unpack({ meta, data: d }: Document): Promise<Loaded> {
   valid(
-    (d.v === 1 || d.v === 2) &&
+    (d.v === 1 || d.v === 2 || d.v === 3) &&
       d.rate === SAMPLE_RATE &&
       Array.isArray(d.layers) &&
       d.layers.length <= maxLayers,
@@ -208,18 +212,29 @@ export async function unpack({ meta, data: d }: Document): Promise<Loaded> {
       [1, 2, 4, 8].includes(d.cycles) &&
       Object.hasOwn(sounds, d.sound),
   )
-  const frames = (d.layers[0]?.audio.size ?? 0) / 4
+  const rhythm = d.v === 3 ? d.rhythm : undefined
+  if (d.v === 3)
+    valid(
+      validRhythm(d.rhythm) &&
+        d.rhythm.sync &&
+        d.rhythm.bars === barOptions[lengths.indexOf(d.duration)],
+    )
+  const first = (d.layers[0]?.audio.size ?? 0) / 4
   const peaks = Array<number>(64).fill(0)
   // Upgrade in memory. Opening a project never rewrites its source record.
   const counts: number[] = []
   const layers = d.layers.map(({ audio, markers }, index) => {
-    valid(
-      Number.isInteger(frames) &&
-        frames >= d.rate * 0.25 &&
-        frames <= d.rate * lengths.at(-1)! &&
-        audio instanceof Blob &&
-        audio.size === frames * 4,
-    )
+    const frames = audio.size / 4
+    valid(Number.isInteger(frames) && audio instanceof Blob)
+    if (rhythm) {
+      // Overdubs may have been captured at different tempos. Validate the
+      // original period against the same bar count and a supported source BPM.
+      const source = {
+        ...rhythm,
+        bpm: Math.round((d.rate * 60 * rhythm.bars * beatsPerBar) / frames),
+      }
+      valid(validRhythm(source) && period(d.rate, source) === frames)
+    } else valid(frames >= d.rate * 0.25 && frames <= d.rate * lengths.at(-1)! && first === frames)
     valid(markers instanceof Map && markers.size <= 2048)
     let count = 0
     for (const [pos, events] of markers) {
@@ -242,6 +257,7 @@ export async function unpack({ meta, data: d }: Document): Promise<Loaded> {
   const takes = await Promise.all(
     layers.map(async ({ audio, markers, mix }, index) => {
       const samples = new Float32Array(await audio.arrayBuffer())
+      const frames = samples.length
       for (let i = 0; i < frames; i++) {
         valid(Number.isFinite(samples[i]))
         const bin = Math.floor((i * peaks.length) / frames)
@@ -250,5 +266,5 @@ export async function unpack({ meta, data: d }: Document): Promise<Loaded> {
       return { markers, count: counts[index], samples, mix }
     }),
   )
-  return { meta, data: { ...d, v: 2, layers }, takes, peaks }
+  return { meta, data: d.v === 3 ? { ...d, layers } : { ...d, v: 2, layers }, takes, peaks }
 }

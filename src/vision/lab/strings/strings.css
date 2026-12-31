@@ -1131,3 +1131,247 @@ nav #projects {
     padding-block: 6px;
   }
 }
+
+/* Rhythm controls sit above the transport. The audio playhead drives the lights. */
+#rhythm-open {
+  font-size: 14px;
+  gap: 7px;
+  padding: 0 13px;
+  white-space: nowrap;
+}
+#rhythm-open.synced,
+#rhythm button[aria-pressed='true'] {
+  background: #24253b;
+  color: #d4c8ff;
+  border-color: #bba7ff88;
+}
+#rhythm-open:disabled {
+  cursor: default;
+}
+#rhythm {
+  position: absolute;
+  z-index: 6;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: max(90px, calc(env(safe-area-inset-bottom) + 72px));
+  width: min(342px, calc(100vw - 28px));
+  max-height: calc(100dvh - 190px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: linear-gradient(155deg, #1c2034f7, #101221f7);
+  border: 1px solid #d9deff36;
+  border-radius: 22px;
+  box-shadow: 0 14px 55px #0006;
+  padding: 16px 19px;
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+  backdrop-filter: blur(16px);
+}
+#rhythm .mix-head,
+.tempo-row,
+.tempo-row div,
+.rhythm-modes {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 9px;
+}
+#rhythm .mix-head {
+  padding: 0 0 12px;
+}
+#rhythm h2 {
+  font-size: 20px;
+  margin: 0;
+  letter-spacing: -0.6px;
+}
+#rhythm button {
+  font-size: 13px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 6px;
+  transform: none;
+}
+#rhythm button:disabled,
+#bars:disabled {
+  cursor: default;
+  opacity: 0.74;
+}
+#rhythm button[aria-pressed='true'] {
+  background: #bca4ff22;
+}
+.rhythm-modes button {
+  flex: 1;
+}
+.tempo-row {
+  margin-top: 16px;
+}
+.tempo-row div {
+  gap: 6px;
+  color: #bbc1da;
+  font-size: 12px;
+}
+#rhythm #slower,
+#rhythm #faster {
+  font-size: 17px;
+}
+#bpm,
+#bars {
+  background: #101326;
+  color: white;
+  border-radius: 9px;
+  height: 32px;
+  border: 1px solid #ffffff29;
+  font: inherit;
+}
+#bars {
+  padding: 0 6px;
+}
+#bpm {
+  width: 47px;
+  appearance: textfield;
+  text-align: center;
+  font: 600 16px system-ui;
+}
+#bpm::-webkit-inner-spin-button,
+#bpm::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+}
+#rhythm #click {
+  padding: 0 11px;
+  margin-left: auto;
+  gap: 7px;
+}
+#click:before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  display: block;
+  border-radius: 50%;
+  background: #888fa5;
+}
+#click[aria-pressed='true']:before {
+  background: #decfff;
+  box-shadow: 0 0 8px #caafff88;
+}
+#rhythm input[type='range'] {
+  accent-color: #bca9ff;
+  width: 100%;
+  margin: 10px 0 0;
+  cursor: pointer;
+  height: 19px;
+}
+#snap-output {
+  color: #d4c8ff;
+}
+#rhythm-help {
+  font-size: 13px;
+  line-height: 1.5;
+  color: #bbc1da;
+  margin: 15px 0 0;
+  padding: 0;
+  text-align: left;
+}
+#beat-lights,
+#count-in {
+  position: absolute;
+  pointer-events: none;
+  z-index: 4;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  background: #101220ed;
+  border: 1px solid #ffffff29;
+  border-radius: 48px;
+}
+#beat-lights {
+  gap: 8px;
+  bottom: 88px;
+  padding: 8px 14px;
+}
+#beat-lights i {
+  width: 8px;
+  height: 8px;
+  background: #555977;
+  border-radius: 50%;
+}
+#beat-lights i.lit {
+  background: #d4bdff;
+  box-shadow: 0 0 10px #c5a4ff99;
+}
+#beat-lights i:first-child.lit {
+  background: #96ffe0;
+  box-shadow: 0 0 10px #96ffe0aa;
+}
+#beat-lights:not([hidden]) ~ #hint {
+  bottom: 122px;
+}
+#count-in {
+  top: 50%;
+  transform: translate(-50%, -50%);
+  font: 600 48px system-ui;
+  color: #e7e1ff;
+  width: 86px;
+  height: 86px;
+  justify-content: center;
+  box-shadow: 0 0 40px #9984ff27;
+}
+#rhythm:not([hidden]) ~ #hint {
+  visibility: hidden;
+}
+@media (max-width: 1400px) {
+  #loop:not([data-mode='idle']) #rhythm-open span {
+    display: none;
+  }
+  #loop:not([data-mode='idle']) #rhythm-open {
+    padding: 0;
+  }
+}
+@media (max-width: 1260px) {
+  #mix span {
+    display: none;
+  }
+  #loop #mix {
+    padding: 0;
+  }
+}
+@media (max-width: 560px) {
+  #loop:not([data-mode='idle']) #rhythm-open {
+    min-width: 34px;
+  }
+  #rhythm-open span {
+    display: none;
+  }
+  #loop #rhythm-open {
+    padding: 0;
+  }
+  #beat-lights {
+    bottom: 74px;
+  }
+  #rhythm {
+    bottom: 74px;
+    max-height: calc(100dvh - 184px);
+  }
+}
+@media (max-width: 445px) {
+  #loop:has(#mix:not([hidden])) #take {
+    display: none;
+  }
+}
+@media (max-width: 345px) {
+  #loop {
+    gap: 4px;
+  }
+  #loop:has(#mix:not([hidden])) #meter {
+    display: none;
+  }
+}
+@media (max-height: 560px) {
+  #rhythm {
+    bottom: 56px;
+    max-height: calc(100dvh - 123px);
+  }
+  #beat-lights {
+    bottom: 55px;
+  }
+}
