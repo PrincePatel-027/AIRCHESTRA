@@ -144,7 +144,7 @@ it('rejects unsupported schemas, invalid layouts and inconsistent audio lengths'
   r.play(frames, 0.3)
   r.record()
   const a = session(r.layers)
-  await expect(unpack({ ...a, data: { ...a.data, v: 3 } as unknown as Project })).rejects.toThrow()
+  await expect(unpack({ ...a, data: { ...a.data, v: 4 } as unknown as Project })).rejects.toThrow()
   await expect(unpack({ ...a, data: { ...a.data, order: ['wire'] } })).rejects.toThrow()
   await expect(unpack({ ...a, data: { ...a.data, rate: 44100 } })).rejects.toThrow()
   const b = { ...r.layers[0], audio: new Blob([new Float32Array(frames - 1)]) }
@@ -203,4 +203,39 @@ it('round trips mix settings and rejects a damaged channel before loading', asyn
     data.layers[0].mix = { ...mix, ...patch } as typeof mix
     await expect(unpack({ data, meta: a.meta })).rejects.toThrow()
   }
+})
+
+it('keeps each sync source at its recorded length and validates the playback clock', async () => {
+  const rhythm = { sync: true, bars: 1, bpm: 113, click: false, strength: 0.6 }
+  const layers = [120, 150].map((bpm) =>
+    pack({
+      samples: new Float32Array((SAMPLE_RATE * 60 * 4) / bpm).fill(0.2),
+      markers: new Map([[100, [hit]]]),
+      count: 1,
+    }),
+  )
+  const data: Project = { ...session().data, v: 3, layers, rhythm }
+  const meta = describe(data, 'Overdubs')
+  const doc = await unpack({ data, meta })
+  expect(doc.takes.map((t) => t.samples.length)).toEqual([96000, 76800])
+  expect(doc.data).toMatchObject({ v: 3, rhythm })
+  const length = Math.round((SAMPLE_RATE * 60 * 4) / 113)
+  expect(meta.seconds).toBe(length / SAMPLE_RATE)
+  const t = recorder()
+  t.t.restore(doc.takes, doc.peaks, rhythm)
+  expect(t.t.status()).toMatchObject({ mode: 'paused', length, layers: 2 })
+  for (const patch of [
+    { bpm: 59 },
+    { bpm: 181 },
+    { bars: 4 },
+    { sync: false },
+    { strength: Infinity },
+    { click: 'yes' },
+  ]) {
+    await expect(
+      unpack({ meta, data: { ...data, rhythm: { ...rhythm, ...patch } as typeof rhythm } }),
+    ).rejects.toThrow()
+  }
+  data.layers[1].audio = new Blob([new Float32Array(76799)])
+  await expect(unpack({ meta, data })).rejects.toThrow()
 })

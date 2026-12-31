@@ -1,16 +1,21 @@
+import { MAX_TRACKS } from '../../../contracts/constants'
 import {
-  DEFAULT_BPM,
-  DEFAULT_LOOP_BARS,
-  DEFAULT_TIME_SIG,
-  MAX_TRACKS,
-} from '../../../contracts/constants'
+  arrange,
+  clicks,
+  defaults,
+  leadIn,
+  lengths,
+  period,
+  validRhythm,
+  type Playback,
+  type Rhythm,
+} from './rhythm'
+export { lengths }
 import type { Strike } from './strings'
 import type { DrumHit } from './drums'
 import { isChannel, levels, type Channel } from './mix'
 export type Marker = Strike | DrumHit
 
-const bar = ((60 / DEFAULT_BPM) * DEFAULT_TIME_SIG[0] * 4) / DEFAULT_TIME_SIG[1]
-export const lengths = [bar, bar * 2, bar * DEFAULT_LOOP_BARS]
 export const maxLayers = MAX_TRACKS
 export type Command = 'record' | 'pause' | 'undo' | 'clear' | 'hide'
 export type Action =
@@ -18,6 +23,7 @@ export type Action =
   | { hit: Marker; frame: number }
   | { adjust: number; mix: Channel }
   | { remove: number }
+  | { rhythm: Rhythm }
 type Mode = 'idle' | 'armed' | 'recording' | 'playing' | 'paused'
 export type Take = {
   mix?: Channel
@@ -30,14 +36,19 @@ export type Status = {
   layers: number
   cursor: number
   length: number
+  lead: number
   written: number
   peaks: number[]
   meters: number[]
 }
 export type MixRequest = { request: number; mix: Float32Array<ArrayBuffer> }
-export type Restore = { session: number; restore: Take[]; peaks: number[] }
+export type Restore = { session: number; rhythm: Rhythm; restore: Take[]; peaks: number[] }
 export type Message = (
-  Status | { echo: Marker } | { take: Take } | MixRequest | { request: number; mix: null }
+  | (Status & { captureAt?: number })
+  | { echo: Marker }
+  | { take: Take }
+  | MixRequest
+  | { request: number; mix: null }
 ) & { session: number }
 const playbackGain = (layers: number) => (layers ? 0.88 / Math.sqrt(layers) : 0)
 
@@ -48,6 +59,12 @@ export function tape(rate: number, echo: (s: Marker) => void, commit?: (layer: T
   // copy at the end never detaches the playing audio or copies old layers.
   let copy: Float32Array<ArrayBuffer> | undefined
   const takes: Take[] = []
+  let playback: Playback[] = []
+  let rhythm: Rhythm = defaults
+  const click = clicks(rate)
+  let lead = 0,
+    heard = false
+
   let targets: number[] = []
   let gains: number[] = []
   const meters: number[] = []
@@ -70,7 +87,22 @@ export function tape(rate: number, echo: (s: Marker) => void, commit?: (layer: T
     meters.length = takes.length
     meters.fill(0)
   }
+  function tempo(next: Rhythm) {
+    if (!validRhythm(next) || pending) return
+    if (takes.length && (next.sync !== rhythm.sync || next.bars !== rhythm.bars)) return
+    const prev = rhythm
+    rhythm = next
+    if (!takes.length || !next.sync || (next.bpm === prev.bpm && next.strength === prev.strength))
+      return
+    const frames = period(rate, next)
+    cursor = Math.round((cursor * frames) / length) % frames
+    length = frames
+    playback = takes.map((t) => arrange(t, length, rhythm, rate))
+    if (mode === 'playing') fade = 0
+  }
   function reset() {
+    playback = []
+    lead = 0
     takes.length = 0
     refresh()
     pending = undefined
@@ -81,7 +113,7 @@ export function tape(rate: number, echo: (s: Marker) => void, commit?: (layer: T
   }
   function finish() {
     if (!pending) return
-    if (written < Math.min(rate * 0.25, length)) {
+    if (!heard || written < Math.min(rate * 0.25, length)) {
       pending = undefined
       copy = undefined
       mode = takes.length ? beforeArm : 'idle'
@@ -90,7 +122,7 @@ export function tape(rate: number, echo: (s: Marker) => void, commit?: (layer: T
       return
     }
     // A manual first pass sets a custom period. Overdubs always preserve it.
-    if (!takes.length) {
+    if (!takes.length && !rhythm.sync) {
       length = written
       cursor = 0
     }
@@ -101,6 +133,7 @@ export function tape(rate: number, echo: (s: Marker) => void, commit?: (layer: T
       if (copy) copy[end] = pending.samples[end]
     }
     takes.push(pending)
+    playback.push(arrange(pending, length, rhythm, rate))
     refresh()
     if (copy && commit) commit({ ...pending, samples: copy.subarray(0, length) })
     copy = undefined
@@ -111,6 +144,7 @@ export function tape(rate: number, echo: (s: Marker) => void, commit?: (layer: T
   function remove(index: number) {
     if (pending || !Number.isInteger(index) || !takes[index]) return
     takes.splice(index, 1)
+    playback.splice(index, 1)
     if (!takes.length) reset()
     else {
       // Keep the remaining layers at their current phase, including a paused loop.
@@ -119,6 +153,7 @@ export function tape(rate: number, echo: (s: Marker) => void, commit?: (layer: T
     }
   }
   function command(action: Action, frame: number) {
+    if ('rhythm' in action) return tempo(action.rhythm)
     if ('remove' in action) return remove(action.remove)
     if ('adjust' in action) {
       const layer = takes[action.adjust]
@@ -128,10 +163,12 @@ export function tape(rate: number, echo: (s: Marker) => void, commit?: (layer: T
       return
     }
     if ('hit' in action) {
-      // The sound itself determines the start. Markers drive visuals only.
-      if (!pending || pending.count >= 2048) return
+      // In sync mode the downbeat owns frame zero, even with a silent pickup.
+      if (!pending || pending.count >= 2048 || (lead && action.frame < frame + lead)) return
+      // A delayed note in a strum can fall beyond the end of this pass.
+      if (rhythm.sync && action.frame - frame >= lead + length - written) return
       const pos =
-        pending.count === 0
+        !rhythm.sync && pending.count === 0
           ? start
           : (cursor + Math.max(-written, action.frame - frame) + length) % length
       const group = pending.markers.get(pos)
@@ -158,17 +195,21 @@ export function tape(rate: number, echo: (s: Marker) => void, commit?: (layer: T
         break
       case 'record':
         if (pending) {
-          finish()
+          if (mode === 'armed') discard()
+          else finish()
           break
         }
         if (takes.length >= maxLayers || mode === 'paused') break
         if (!takes.length) {
           const seconds = action.seconds ?? lengths.at(-1)!
           if (!lengths.includes(seconds)) return
-          length = Math.round(seconds * rate)
+          length = rhythm.sync ? period(rate, rhythm) : Math.round(seconds * rate)
         }
+        heard = false
         beforeArm = mode
-        start = cursor
+        lead = rhythm.sync ? leadIn(cursor, length, rhythm.bars, !takes.length) : 0
+        if (!takes.length && lead) cursor = (length - lead) % length
+        start = (cursor + lead) % length
         pending = { samples: new Float32Array(length), markers: new Map(), count: 0 }
         if (commit) copy = new Float32Array(length)
         mode = 'armed'
@@ -176,6 +217,7 @@ export function tape(rate: number, echo: (s: Marker) => void, commit?: (layer: T
     }
   }
   function discard() {
+    lead = 0
     copy = undefined
     pending = undefined
     written = 0
@@ -185,14 +227,19 @@ export function tape(rate: number, echo: (s: Marker) => void, commit?: (layer: T
   function render(input: Float32Array | undefined, output: Float32Array) {
     if (
       !fade &&
-      (mode === 'idle' || mode === 'paused' || (mode === 'armed' && !takes.length && !input))
+      (mode === 'idle' ||
+        mode === 'paused' ||
+        (mode === 'armed' && !rhythm.sync && !takes.length && !input))
     ) {
       output.fill(0)
       return
     }
     for (let i = 0; i < output.length; i++) {
       const live = input?.[i] ?? 0
-      if (mode === 'armed' && Math.abs(live) > 1e-6) {
+      if (mode === 'armed' && rhythm.sync) {
+        if (!lead) mode = 'recording'
+        else lead--
+      } else if (mode === 'armed' && Math.abs(live) > 1e-6) {
         // The previous layers have kept playing while we waited for a pluck.
         if (pending && cursor !== start && pending.markers.size) {
           const hits = pending.markers.get(start)
@@ -204,7 +251,11 @@ export function tape(rate: number, echo: (s: Marker) => void, commit?: (layer: T
         start = cursor
         mode = 'recording'
       }
-      if (mode === 'idle' || mode === 'paused' || (mode === 'armed' && !takes.length)) {
+      if (
+        mode === 'idle' ||
+        mode === 'paused' ||
+        (mode === 'armed' && !rhythm.sync && !takes.length)
+      ) {
         if (fade > 0) {
           last *= (fade - 1) / fade
           fade--
@@ -214,11 +265,11 @@ export function tape(rate: number, echo: (s: Marker) => void, commit?: (layer: T
       }
       let sample = 0
       for (let k = 0; k < takes.length; k++) {
-        const layer = takes[k]
+        const layer = playback[k]
         // Interpolate across audio samples to avoid a step when a fader moves.
         if (ramp) gains[k] = ramp === 1 ? targets[k] : gains[k] + (targets[k] - gains[k]) / ramp
         if (!gains[k]) continue
-        const signal = layer.samples[cursor] * gains[k]
+        const signal = layer.read(cursor) * gains[k]
         sample += signal
         if (!targets[k]) continue
         meters[k] = Math.max(meters[k], Math.abs(signal))
@@ -228,6 +279,7 @@ export function tape(rate: number, echo: (s: Marker) => void, commit?: (layer: T
       if (ramp) ramp--
       // Nothing from the replay bus ever feeds the new layer.
       if (mode === 'recording' && pending) {
+        if (!heard && Math.abs(live) > 1e-6) heard = true
         pending.samples[cursor] = live * Math.min(1, written / Math.max(1, edge * 0.25))
         if (copy) copy[cursor] = pending.samples[cursor]
         written++
@@ -235,6 +287,8 @@ export function tape(rate: number, echo: (s: Marker) => void, commit?: (layer: T
       const level = playbackGain(takes.length)
       const blend = fade / edge
       output[i] = last = sample * level * blend + last * (1 - blend)
+      // The guide goes only to the monitor, after capture and playback.
+      if (rhythm.sync && rhythm.click) output[i] += click(cursor, length, rhythm.bars)
       if (fade < edge) fade++
       const bin = Math.floor((cursor * peaks.length) / length)
       if (cursor === 0 || bin !== Math.floor(((cursor - 1) * peaks.length) / length)) peaks[bin] = 0
@@ -248,7 +302,7 @@ export function tape(rate: number, echo: (s: Marker) => void, commit?: (layer: T
   // Bound work per audio callback and never advance the live playhead here.
   function mixdown(target: Float32Array) {
     if (!takes.length || pending || target.length !== length) return
-    const sources = takes.map((t) => t.samples)
+    const sources = [...playback]
     // refresh replaces the array, so a later fader move cannot affect this file.
     const mix = targets
     const gain = playbackGain(sources.length)
@@ -257,18 +311,20 @@ export function tape(rate: number, echo: (s: Marker) => void, commit?: (layer: T
       const end = Math.min(target.length, pos + 2048)
       for (; pos < end; pos++) {
         let sum = 0
-        for (let k = 0; k < sources.length; k++) sum += sources[k][pos] * mix[k]
+        for (let k = 0; k < sources.length; k++) sum += sources[k].read(pos) * mix[k]
         target[pos] = sum * gain
       }
       return pos === target.length
     }
   }
   return {
-    restore(layers: Take[], preview: number[]) {
+    restore(layers: Take[], preview: number[], settings: Rhythm = defaults) {
       reset()
+      rhythm = settings
       last = fade = 0
       if (!layers.length) return
-      length = layers[0].samples.length
+      length = rhythm.sync ? period(rate, rhythm) : layers[0].samples.length
+      playback = layers.map((t) => arrange(t, length, rhythm, rate))
       takes.push(...layers)
       refresh()
       mode = 'paused'
@@ -285,12 +341,15 @@ export function tape(rate: number, echo: (s: Marker) => void, commit?: (layer: T
         layers: takes.length,
         cursor,
         length,
+        lead,
         written,
         peaks: [...peaks],
         meters: readings,
       }
     },
     active: () =>
-      mode === 'playing' || mode === 'recording' || (mode === 'armed' && takes.length > 0),
+      mode === 'playing' ||
+      mode === 'recording' ||
+      (mode === 'armed' && (rhythm.sync || takes.length > 0)),
   }
 }

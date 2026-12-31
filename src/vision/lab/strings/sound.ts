@@ -12,6 +12,7 @@ export function instrument() {
   let ctx: AudioContext | undefined, master: GainNode | undefined
   let muted = false
   let tap: GainNode | undefined
+  let gate = 0
   type Mode = { osc: OscillatorNode; gain: GainNode; multiple: number }
   const drums = drumVoices()
   const voices = new Map<number, Mode[]>()
@@ -60,7 +61,7 @@ export function instrument() {
       gain.gain.linearRampToValueAtTime(amp, t + 0.003)
       gain.gain.exponentialRampToValueAtTime(Math.sign(amp) * 0.00001, end)
       osc.connect(gain).connect(master)
-      if (tap) gain.connect(tap)
+      if (tap && t >= gate) gain.connect(tap)
       osc.onended = () => {
         osc.disconnect()
         gain.disconnect()
@@ -71,7 +72,7 @@ export function instrument() {
       modes.push({ osc, gain, multiple })
     }
     voices.set(wire.id, modes)
-    return t
+    return t >= gate ? t : undefined
   }
   function retune(w: Wire) {
     if (!ctx) return
@@ -91,17 +92,23 @@ export function instrument() {
     get muted() {
       return muted
     },
-    capture(bus?: AudioNode) {
+    capture(bus?: AudioNode, wait = false) {
+      gate = wait ? Infinity : 0
       tap?.disconnect()
       tap = bus ? ctx?.createGain() : undefined
       if (bus) tap?.connect(bus)
+    },
+    captureAt(t: number) {
+      gate = t
     },
     warm(sound: Sound) {
       if (ctx) drums.warm(sound, ctx)
     },
     strike(hit: DrumHit) {
       if (!ctx || !master || (muted && !tap) || ctx.state !== 'running') return
-      return drums.play(hit, ctx, master, tap)
+      const inside = ctx.currentTime >= gate
+      const time = drums.play(hit, ctx, master, inside ? tap : undefined)
+      return inside ? time : undefined
     },
     pluck,
     retune,

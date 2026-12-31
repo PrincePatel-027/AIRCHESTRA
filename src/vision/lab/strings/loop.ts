@@ -13,6 +13,8 @@ import { pack, type Layer, type Loaded } from './projects'
 import { wavDownload } from './save'
 import { mixer } from './mixer'
 import { levels } from './mix'
+import { defaults, barOptions, period } from './rhythm'
+import { transport } from './transport'
 
 const get = (id: string) => document.getElementById(id)!
 const button = (id: string) => get(id) as HTMLButtonElement
@@ -48,6 +50,17 @@ export function loopPedal(
     send({ adjust: index, mix })
     if (commit) edited()
   }, remove)
+  const timing = transport(
+    duration,
+    (rhythm) => {
+      send({ rhythm })
+      if (state?.layers && rhythm.sync && context)
+        state = { ...state, length: period(context.sampleRate, rhythm) }
+      edited()
+    },
+    desk.close,
+  )
+  button('mix').addEventListener('click', timing.close)
   function remove(index: number) {
     if (
       !node ||
@@ -67,7 +80,7 @@ export function loopPedal(
     if (!node) return
     const restore = queued?.takes ?? []
     node.port.postMessage(
-      { session, restore, peaks: queued?.peaks ?? [] },
+      { session, restore, rhythm: timing.settings, peaks: queued?.peaks ?? [] },
       restore.map((t) => t.samples.buffer),
     )
     queued = undefined
@@ -101,6 +114,7 @@ export function loopPedal(
       desk.sync(layers, s.layers)
       edited()
     }
+    timing.update(s)
     desk.monitor(s)
     const previous = state
     state = s
@@ -140,7 +154,9 @@ export function loopPedal(
     label(
       text,
       armed
-        ? 'Play to start'
+        ? timing.settings.sync
+          ? 'Count in'
+          : 'Play to start'
         : recording
           ? ((s.length - s.written) / context!.sampleRate).toFixed(1) + ' s'
           : paused
@@ -160,12 +176,14 @@ export function loopPedal(
     if (command === 'record' && (state.mode === 'idle' || state.mode === 'playing')) {
       if (state.layers >= maxLayers) return
       // A fresh bus excludes the tails of notes already ringing when armed.
-      audio.capture(node)
+      timing.close()
+      audio.capture(node, timing.settings.sync)
       sending = true
     }
     send({ command, seconds: Number(duration.value) })
   }
   function fail() {
+    timing.reset()
     desk.close()
     wav.close()
     node?.port.close()
@@ -208,6 +226,7 @@ export function loopPedal(
         else if ('echo' in data) {
           if (!panel.hidden) echo(data.echo)
         } else {
+          if (data.captureAt !== undefined && sending) audio.captureAt(data.captureAt)
           update(data)
           if (panel.hidden && document.body.classList.contains('live')) panel.hidden = false
         }
@@ -230,7 +249,13 @@ export function loopPedal(
   pause.onclick = () => control('pause')
   undo.onclick = () => control('undo')
   return {
-    mixerKey: desk.key,
+    get rhythm() {
+      return timing.settings
+    },
+    panelKey(e: KeyboardEvent) {
+      if (e.target instanceof HTMLInputElement && e.target.type === 'text') return true
+      return timing.key(e) || desk.key(e)
+    },
     get busy() {
       return sending || state?.mode === 'armed' || state?.mode === 'recording'
     },
@@ -247,6 +272,14 @@ export function loopPedal(
       layers = doc ? [...doc.data.layers] : []
       desk.close()
       desk.sync(layers)
+      timing.reset(
+        doc?.data.v === 3
+          ? doc.data.rhythm
+          : {
+              ...defaults,
+              bars: doc ? barOptions[lengths.indexOf(doc.data.duration)] : defaults.bars,
+            },
+      )
       queued = doc
       install()
     },
@@ -258,6 +291,7 @@ export function loopPedal(
     close() {
       session++
       layers = []
+      timing.reset()
       desk.sync(layers)
       queued = undefined
       state = undefined
