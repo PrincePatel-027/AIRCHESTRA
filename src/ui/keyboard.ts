@@ -83,10 +83,7 @@ export interface KeyLikeEvent {
   target: unknown
 }
 
-export interface KeyboardTarget {
-  addEventListener(type: string, fn: (event: never) => void): void
-  removeEventListener(type: string, fn: (event: never) => void): void
-}
+export type KeyboardTarget = Pick<EventTarget, 'addEventListener' | 'removeEventListener'>
 
 export interface KeyboardOptions {
   ctx: AudioContext
@@ -146,7 +143,8 @@ export function startKeyboard(options: KeyboardOptions): KeyboardHandle {
     scale = e.scale
   })
 
-  const onKeyDown = (event: KeyLikeEvent) => {
+  const onKeyDown = (raw: Event) => {
+    const event = raw as unknown as KeyLikeEvent
     if (event.repeat || event.isComposing) return
     if (event.ctrlKey || event.altKey || event.metaKey) return // browser and text-edit shortcuts
     if (RESERVED_CODES.includes(event.code)) return
@@ -169,7 +167,8 @@ export function startKeyboard(options: KeyboardOptions): KeyboardHandle {
   }
 
   // Not filtered by focus: a key pressed outside a text field and released inside one still ends.
-  const onKeyUp = (event: KeyLikeEvent) => {
+  const onKeyUp = (raw: Event) => {
+    const event = raw as unknown as KeyLikeEvent
     const id = held.get(event.code)
     if (id === undefined) return // never sounded, or already released by releaseAll
     held.delete(event.code)
@@ -183,7 +182,7 @@ export function startKeyboard(options: KeyboardOptions): KeyboardHandle {
     held.clear()
   }
 
-  const onBlur = (event: { timeStamp: number }) => releaseAll(event.timeStamp)
+  const onBlur = (event: Event) => releaseAll(event.timeStamp)
 
   target.addEventListener('keydown', onKeyDown)
   target.addEventListener('keyup', onKeyUp)

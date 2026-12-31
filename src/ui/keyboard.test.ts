@@ -27,17 +27,20 @@ const NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
 const noteName = (midi: number) => NAMES[midi % 12] + (Math.floor(midi / 12) - 1) // INSTRUMENTS.md:93
 
 class FakeTarget implements KeyboardTarget {
-  listeners = new Map<string, Set<(event: never) => void>>()
-  addEventListener(type: string, fn: (event: never) => void) {
+  listeners = new Map<string, Set<EventListenerOrEventListenerObject>>()
+  addEventListener(type: string, fn: EventListenerOrEventListenerObject | null) {
+    if (!fn) return
     const set = this.listeners.get(type) ?? new Set()
     set.add(fn)
     this.listeners.set(type, set)
   }
-  removeEventListener(type: string, fn: (event: never) => void) {
-    this.listeners.get(type)?.delete(fn)
+  removeEventListener(type: string, fn: EventListenerOrEventListenerObject | null) {
+    if (fn) this.listeners.get(type)?.delete(fn)
   }
   dispatch(type: string, event: object) {
-    for (const fn of this.listeners.get(type) ?? []) (fn as (e: object) => void)(event)
+    for (const fn of this.listeners.get(type) ?? []) {
+      if (typeof fn === 'function') fn(event as Event)
+    }
   }
   count() {
     let n = 0
