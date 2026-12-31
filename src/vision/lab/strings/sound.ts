@@ -13,6 +13,14 @@ export function instrument() {
   let muted = false
   let tap: GainNode | undefined
   let gate = 0
+  let rackTap: GainNode | undefined
+  let onReady: ((ctx: AudioContext, monitor: GainNode) => void) | undefined
+  const level = document.getElementById('volume') as HTMLInputElement
+  const gain = () => (muted ? 0 : (MASTER_GAIN * Number(level.value)) / 85)
+  level.oninput = () => {
+    if (ctx && master) master.gain.setTargetAtTime(gain(), ctx.currentTime, 0.012)
+  }
+
   type Mode = { osc: OscillatorNode; gain: GainNode; multiple: number }
   const drums = drumVoices()
   const voices = new Map<number, Mode[]>()
@@ -20,8 +28,11 @@ export function instrument() {
     if (!ctx || ctx.state === 'closed') {
       ctx = new AudioContext({ sampleRate: SAMPLE_RATE, latencyHint: 'interactive' })
       master = ctx.createGain()
-      master.gain.value = muted ? 0 : MASTER_GAIN
+      master.gain.value = gain()
       master.connect(ctx.destination)
+      rackTap = ctx.createGain()
+      rackTap.gain.value = 0
+      onReady?.(ctx, master)
     }
     if (ctx.state === 'suspended') void ctx.resume().catch(() => {})
     return ctx
@@ -87,6 +98,20 @@ export function instrument() {
     for (const id of voices.keys()) damp(id)
   }
   return {
+    configure(init: typeof onReady) {
+      onReady = init
+    },
+    time: () => ctx?.currentTime ?? 0,
+    connectRack(output: AudioNode) {
+      output.disconnect()
+      output.connect(master!)
+      output.connect(rackTap!)
+    },
+    captureNote(when: number) {
+      if (!tap || when < gate) return
+      rackTap?.gain.setValueAtTime(1, when)
+      return when
+    },
     unlock,
     output: () => master!,
     get muted() {
@@ -94,9 +119,17 @@ export function instrument() {
     },
     capture(bus?: AudioNode, wait = false) {
       gate = wait ? Infinity : 0
+      if (rackTap) {
+        rackTap.disconnect()
+        rackTap.gain.cancelScheduledValues(0)
+        rackTap.gain.value = 0
+      }
       tap?.disconnect()
       tap = bus ? ctx?.createGain() : undefined
-      if (bus) tap?.connect(bus)
+      if (bus && tap) {
+        tap.connect(bus)
+        rackTap?.connect(tap)
+      }
     },
     captureAt(t: number) {
       gate = t
@@ -117,8 +150,7 @@ export function instrument() {
     toggle() {
       muted = !muted
       if (muted) quiet()
-      if (master && ctx)
-        master.gain.setTargetAtTime(muted ? 0 : MASTER_GAIN, ctx.currentTime, 0.012)
+      if (master && ctx) master.gain.setTargetAtTime(gain(), ctx.currentTime, 0.012)
       return muted
     },
     close() {

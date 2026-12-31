@@ -1,4 +1,5 @@
 import { createStore, get, getMany, keys, promisifyRequest, set } from 'idb-keyval'
+import { INSTRUMENTS } from '../../../contracts/instruments'
 import { SAMPLE_RATE } from '../../../contracts/constants'
 import { sounds, type Pad, type Sound } from './drums'
 import { LIMIT, type Point, type Wire } from './strings'
@@ -35,7 +36,21 @@ export type Loaded = { meta: Meta; data: Current; takes: Take[]; peaks: number[]
 function channel(markers: Take['markers']): Channel {
   const names = new Set<string>()
   for (const events of markers.values())
-    for (const hit of events) names.add('pad' in hit ? sounds[hit.pad.sound] : 'Strings')
+    for (const hit of events)
+      names.add(
+        'instrument' in hit
+          ? {
+              keys: 'Piano',
+              drumkit: 'Drums',
+              tabla: 'Tabla',
+              sitar: 'Sitar',
+              guitar: 'Guitar',
+              theremin: 'Theremin',
+            }[hit.instrument]
+          : 'pad' in hit
+            ? sounds[hit.pad.sound]
+            : 'Strings',
+      )
   const name = names.size > 2 ? 'Mixed take' : [...names].join(' + ') || 'Take'
   return { name, volume: 1, solo: false, muted: false }
 }
@@ -165,6 +180,13 @@ function pad(p: Pad, max: number) {
   )
 }
 function marker(m: Marker, d: Layout) {
+  if ('instrument' in m)
+    return (
+      Object.hasOwn(INSTRUMENTS, m.instrument) &&
+      Number.isInteger(m.note) &&
+      m.note >= 0 &&
+      m.note <= 127
+    )
   return (
     Number.isFinite(m.speed) &&
     ('pad' in m

@@ -239,3 +239,15 @@ it('keeps each sync source at its recorded length and validates the playback clo
   data.layers[1].audio = new Blob([new Float32Array(76799)])
   await expect(unpack({ meta, data })).rejects.toThrow()
 })
+it('retains sample triggers through reload and refuses malformed pitched events', async () => {
+  const marker: Marker = { instrument: 'keys', note: 60 }
+  const sample = pack({
+    samples: new Float32Array(frames),
+    markers: new Map([[12, [marker]]]),
+    count: 1,
+  })
+  const doc = session([sample])
+  expect((await unpack(doc)).takes[0].markers.get(12)).toEqual([marker])
+  marker.note = NaN
+  await expect(unpack(doc)).rejects.toThrow()
+})

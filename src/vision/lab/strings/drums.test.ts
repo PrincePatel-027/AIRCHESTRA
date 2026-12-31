@@ -171,12 +171,9 @@ it('replays a drum marker and a pluck in the same take after the live drum is re
   engine.render(new Float32Array(160).fill(0.25), new Float32Array(160))
   engine.command({ command: 'record' }, 320)
   engine.render(undefined, new Float32Array(640))
-  expect(echoes.map((h) => ('pad' in h ? h.pad.sound : h.wire.pitch))).toEqual([
-    'tabla',
-    61,
-    'tabla',
-    61,
-  ])
+  expect(
+    echoes.map((h) => ('pad' in h ? h.pad.sound : 'wire' in h ? h.wire.pitch : h.note)),
+  ).toEqual(['tabla', 61, 'tabla', 61])
 })
 it('has five distinct finite synthetic sounds with tapered ends and exact sample lengths', () => {
   const waves = (['ge', 'na', 'snare', 'kick', 'hat_closed'] as const).map((voice) =>

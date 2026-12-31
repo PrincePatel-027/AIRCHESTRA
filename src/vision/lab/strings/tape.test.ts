@@ -54,7 +54,7 @@ it('closes a free-length first take and repeats the captured shape and sound wit
   expect(first[248]).toBeCloseTo(0.35 * 0.88)
   expect(first[360]).toBe(0)
   expect(first).toEqual(second)
-  expect(echoes.map((s) => s.at)).toEqual([0.45, 0.77, 0.45, 0.77])
+  expect(echoes.map((s) => ('at' in s ? s.at : s.note))).toEqual([0.45, 0.77, 0.45, 0.77])
 })
 it('punches in at the current phase across a wrap, ignores old sound and undoes one layer', () => {
   const { run, record, status, command } = setup()

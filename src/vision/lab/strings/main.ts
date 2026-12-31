@@ -1,3 +1,7 @@
+import type { PlayableInstrumentId as Voice } from '../../../contracts/types'
+import { ensemble } from './ensemble'
+import type { Layer } from './projects'
+import type { Rhythm } from './rhythm'
 import { SAMPLE_RATE } from '../../../contracts/constants'
 import { shelf } from './shelf'
 import type { Loaded, Project } from './projects'
@@ -18,11 +22,46 @@ const video = document.querySelector('video')!
 const surface = get('surface'),
   camera = get('camera'),
   privacy = get('privacy')
-const canvas = document.querySelector('canvas')!
+const canvas = document.querySelector<HTMLCanvasElement>('#surface canvas')!
 const view = stage(canvas),
   audio = instrument()
 const touch = matchMedia('(pointer:coarse)').matches
-if (touch) get('pointer').querySelector('span')!.textContent = 'Use touch'
+if (touch) {
+  get('pointer').querySelector('span')!.textContent = 'Touch'
+  get('ready').lastChild!.textContent = 'Play by touch'
+}
+const band = ensemble(
+  audio.time,
+  (instrument, note, when) => pedal.mark({ instrument, note }, audio.captureNote(when)),
+  notify,
+)
+const otherPointers = new Map<number, Point>()
+let rack: Promise<import('../../../contracts/api').InstrumentRack> | undefined
+let sync: ((layers: Layer[], rhythm: Rhythm) => void) | undefined
+let request = 0
+export function connect(
+  init: (
+    ctx: AudioContext,
+    output: GainNode,
+  ) => Promise<import('../../../contracts/api').InstrumentRack>,
+  project: NonNullable<typeof sync>,
+) {
+  sync = project
+  audio.configure((ctx, out) => {
+    rack = init(ctx, out)
+    void rack
+      .then((r) => {
+        audio.connectRack(r.output)
+        refresh()
+      })
+      .catch(() => notify('Instrument rack unavailable. Air Stage is still playable.'))
+  })
+  controls()
+}
+function refresh() {
+  sync?.(pedal.layers(), pedal.rhythm)
+}
+
 let mode: 'intro' | 'starting' | 'camera' | 'pointer' = 'intro'
 let tracks: TrackedHand[] = [],
   players: Player[] = []
@@ -41,10 +80,16 @@ const now = () => performance.now() / 1000
 const pedal = loopPedal(
   audio,
   (s) => {
-    if (!audio.muted) view.echo(s, now())
+    if (audio.muted) return
+    if ('instrument' in s) {
+      if (band.voice === s.instrument) band.echo(s.note)
+    } else if (!band.voice) view.echo(s, now())
   },
   notify,
-  () => void projects.save(),
+  () => {
+    refresh()
+    void projects.save()
+  },
 )
 function hit(s: Strike) {
   const delay = 0.008 * batch++
@@ -93,6 +138,7 @@ function replace(doc?: Loaded) {
   objects.length = 0
   noticeUntil = 0
   pedal.load(doc)
+  refresh()
   if (!doc) return
   const d = doc.data
   scene.restore(d.wires, d.nextWire)
@@ -113,9 +159,10 @@ const write = (el: HTMLElement, s: string) => {
 let coverPads: Pad[] = []
 function size() {
   const aspect = video.videoWidth / video.videoHeight
-  const width =
-    mode === 'camera' && aspect ? Math.min(innerWidth, innerHeight * aspect) : innerWidth
-  const height = mode === 'camera' && aspect ? width / aspect : innerHeight
+  const { clientWidth: rw, clientHeight: rh } = get('room')
+  if (!rw || !rh) return
+  const width = mode === 'camera' && aspect ? Math.min(rw, rh * aspect) : rw
+  const height = mode === 'camera' && aspect ? width / aspect : rh
   surface.style.width = width + 'px'
   surface.style.height = height + 'px'
   dirty = true
@@ -125,26 +172,16 @@ function size() {
   kit.setAspect(aspectRatio)
   pen.clear()
   coverPads = [
-    {
-      id: 0,
-      sound: 'tabla',
-      center: { x: innerWidth < 640 ? 0.26 : 0.253, y: 0.535 },
-      radius: innerWidth < 640 ? 0.115 : 0.092,
-    },
-    {
-      id: 1,
-      sound: 'snare',
-      center: { x: innerWidth < 640 ? 0.735 : 0.756, y: 0.54 },
-      radius: innerWidth < 640 ? 0.087 : 0.074,
-    },
+    { id: 0, sound: 'tabla', center: { x: 0.21, y: 0.32 }, radius: 0.155 },
+    { id: 1, sound: 'snare', center: { x: 0.79, y: 0.685 }, radius: 0.135 },
   ]
   cover.clear()
   cover.setAspect(width / height)
-  const x = width < 640 ? 0.06 : 0.165
-  cover.seed({ x, y: 0.566 }, { x: 1 - x - 0.075, y: 0.385 })
-  cover.seed({ x: x + 0.064, y: 0.432 }, { x: 1 - x, y: 0.653 })
-  cover.seed({ x: x + 0.115, y: 0.704 }, { x: 1 - x - 0.023, y: 0.488 })
+  cover.seed({ x: 0.105, y: 0.68 }, { x: 0.745, y: 0.215 })
+  cover.seed({ x: 0.24, y: 0.81 }, { x: 0.865, y: 0.335 })
+  cover.seed({ x: 0.365, y: 0.235 }, { x: 0.636, y: 0.755 })
 }
+new ResizeObserver(size).observe(get('room'))
 window.addEventListener('resize', size)
 video.addEventListener('resize', size)
 size()
@@ -158,17 +195,36 @@ function controls() {
   document.body.classList.toggle('pointer', mode === 'pointer')
   get('projects').hidden = mode === 'starting'
   if (live) pedal.open()
-  document.querySelector('main')!.hidden = live
+  document.body.dataset.mode = mode
+  canvas.setAttribute('aria-label', help())
+  get('pointer').setAttribute('aria-pressed', String(mode === 'pointer'))
+  camera.setAttribute('aria-pressed', String(mode === 'camera'))
+  get('ready').hidden = mode !== 'intro'
+  get('fit').hidden = mode !== 'camera' || band.voice !== 'keys'
+  get('focus').hidden = !live
+  if (!live) focusMode(false)
+  get('fps').hidden = mode !== 'camera'
+  if (mode !== 'camera') write(get('fps'), '')
+  privacy.hidden = live
+  if (live) privacy.classList.remove('error')
+  for (const el of document.querySelectorAll<HTMLButtonElement>('[data-voice]')) {
+    const on = el.dataset.voice === (band.voice ?? 'stage')
+    el.setAttribute('aria-pressed', String(on))
+    el.disabled = mode === 'starting'
+    if (on) write(document.querySelector('h1')!, el.querySelector('span')!.textContent!)
+  }
+  write(get('how'), help())
   video.hidden = mode !== 'camera'
-  get('kit').hidden = get('exit').hidden = get('foot').hidden = !live
+  get('kit').hidden = !live || !!band.voice
+  get('exit').hidden = get('foot').hidden = !live
   get('undo').hidden = !live || !objects.length
-  write(camera.querySelector('span')!, mode === 'starting' ? 'Cancel' : 'Start camera')
+  write(camera.querySelector('span')!, mode === 'starting' ? 'Cancel' : 'Camera')
   size()
 }
 function info(t: number) {
   const n = scene.wires.length
   const mouse = mode === 'pointer'
-  const visible = t - lastSeen < 0.35 ? players.length : 0
+  const visible = t - lastSeen < 0.35 ? tracks.length : 0
   write(
     get('indicator'),
     mouse ? (touch ? 'Touch' : 'Mouse') : visible + (visible === 1 ? ' hand' : ' hands'),
@@ -177,13 +233,17 @@ function info(t: number) {
   const names = []
   if (n || !drums) names.push(n + (n === 1 ? ' string' : ' strings'))
   if (drums) names.push(drums + (drums === 1 ? ' drum' : ' drums'))
-  write(get('count'), names.join(' · '))
+  write(get('count'), band.voice ? '' : names.join(' · '))
   const undo = get('undo')
   if (undo.hidden !== !objects.length) undo.hidden = !objects.length
   const hint = get('hint')
   if (pen.path.length >= 2) noticeUntil = 0
   if (t < noticeUntil) {
     hint.hidden = false
+    return
+  }
+  if (band.voice) {
+    hint.hidden = true
     return
   }
   let msg = ''
@@ -209,6 +269,7 @@ let paint = 0,
   lastPaint = 0
 function draw() {
   const t = now()
+  if (band.voice && band.dirty) dirty = true
   const intro = mode === 'intro' || mode === 'starting'
   paint = requestAnimationFrame(draw)
   if (!dirty && !view.ringing && t - lastPaint < (intro ? 1 / 30 : 0.1)) return
@@ -217,10 +278,15 @@ function draw() {
     dirty = true
     tracks = []
     players = []
+    if (band.voice) band.reset()
   }
   if (!dirty && !intro && !view.ringing) return
   dirty = false
   lastPaint = t
+  if (!intro && band.voice) {
+    band.render(canvas, tracks, mode === 'camera')
+    return
+  }
   const shape = outline(pen.path, aspectRatio)
   view.render(
     t,
@@ -242,6 +308,8 @@ function draw() {
 }
 draw()
 function resetInput() {
+  band.reset()
+  otherPointers.clear()
   dirty = true
   scene.reset()
   kit.reset()
@@ -253,7 +321,8 @@ function resetInput() {
   playing = false
   audio.quiet()
 }
-function leave(message = '') {
+let switching = false
+function leave(message = '', toPointer = false) {
   const disconnected = mode === 'camera' && !!message
   sequence++
   clearTimeout(timeout)
@@ -268,15 +337,21 @@ function leave(message = '') {
   resetInput()
   // An unexpected camera failure must not discard the in-memory project,
   // especially when storage is full and WAV export is the only backup.
-  if (disconnected) {
-    pedal.suspend()
+  if (disconnected || switching || toPointer) {
+    switching = false
+    if (disconnected) pedal.suspend()
     mode = 'pointer'
     controls()
-    notify('Camera stopped. Your stage is here. Use the pointer or save a WAV.', 8)
+    if (message) notify(message, 8)
     return
   }
   if (mode === 'camera' || mode === 'pointer') projects.leave()
   pedal.close()
+  band.select()
+  request++
+  write(get('sample'), '')
+  get('retry').hidden = true
+  refresh()
   view.clear()
   scene.clear()
   kit.clear()
@@ -355,6 +430,14 @@ async function start() {
     leave()
     return
   }
+  if (mode === 'camera') return
+  if (pedal.busy) {
+    notify('Finish the take before switching inputs.')
+    return
+  }
+  switching = mode === 'pointer'
+  resetInput()
+  get('hint').hidden = true
   const ticket = ++sequence
   const active = () => ticket === sequence
   mode = 'starting'
@@ -397,7 +480,8 @@ async function start() {
     }
     clearTimeout(timeout)
     mode = 'camera'
-    projects.enter()
+    if (!switching) projects.enter()
+    switching = false
     controls()
     session = monitorSession({
       track,
@@ -418,14 +502,20 @@ async function start() {
       failed(message) {
         if (active()) leave(message)
       },
-      emitVisionStats() {},
+      emitVisionStats(s) {
+        write(get('fps'), Math.round(s.fps) + ' FPS')
+      },
       emitHandFrame(frame, seen) {
-        if (!active() || projects.visible) return
+        if (!active() || projects.visible || helpDialog.open) return
         const before = scene.wires.length
         dirty = true
         lastSeen = now()
         batch = 0
         tracks = seen
+        if (band.voice) {
+          band.frame({ ...frame, tracks: seen })
+          return
+        }
         const tuning = scene.editing && !scene.draft
         const editing = !!scene.editing
         players = scene.hands(frame.time, seen)
@@ -448,13 +538,92 @@ async function start() {
   }
 }
 camera.onclick = () => void start()
+function help() {
+  const camera = mode === 'camera'
+  switch (band.voice) {
+    case 'keys':
+      return camera
+        ? 'Fit to hands, then bend a finger to play. Extend it to release.'
+        : 'Hold a piano key or use Q through ] and A S D. Play several together for a chord.'
+    case 'drumkit':
+      return camera
+        ? 'Close each hand around a virtual stick and strike down.'
+        : 'Tap a drum or use Q W E R T Y U I to play the kit.'
+    case 'tabla':
+      return camera
+        ? 'Tap down with your palms. Aim at a different zone for each bol.'
+        : 'Tap a zone on either drum, or use Q W E R T.'
+    case 'guitar':
+      return camera
+        ? 'Choose a chord on the left and strum up or down on the right.'
+        : 'Click a chord, then drag across the strings or play them with Q W E R T Y.'
+    case 'sitar':
+      return camera
+        ? 'Choose a fret on the left. Pluck on the right and pull down to bend.'
+        : 'Select a fret and pluck the string, or use Q W E R T Y U.'
+    case 'theremin':
+      return camera
+        ? 'Move your right hand sideways for pitch. Lift your left hand for volume.'
+        : 'Drag on the right for pitch. Drag on the left for volume.'
+    default:
+      return camera
+        ? 'Pinch with both hands for a string. Trace a circle with one hand for a drum.'
+        : 'Sweep across strings to pluck. Drag a line to add a string or draw a circle for a drum.'
+  }
+}
+const helpDialog = get('help') as HTMLDialogElement
+get('guide').onclick = () => {
+  resetInput()
+  helpDialog.showModal()
+}
+async function choose(voice?: Voice) {
+  if (mode === 'starting') return
+  if (mode === 'intro') pointer()
+  resetInput()
+  view.clear()
+  band.select(voice)
+  controls()
+  noticeUntil = 0
+  const token = ++request
+  get('retry').hidden = true
+  write(get('sample'), voice ? 'Loading…' : '')
+  if (!voice) return
+  try {
+    const engine = await rack
+    if (!engine) throw Error('No live rack')
+    await engine.load([voice])
+    if (request !== token) return
+    band.loaded()
+    write(get('sample'), voice === 'theremin' ? 'Synth' : 'Samples')
+    dirty = true
+  } catch {
+    if (request !== token) return
+    write(get('sample'), 'Unavailable')
+    get('retry').hidden = false
+  }
+}
+get('retry').onclick = () => void choose(band.voice)
+const voices = [...document.querySelectorAll<HTMLButtonElement>('[data-voice]')]
+for (const el of voices)
+  el.onclick = () =>
+    void choose(el.dataset.voice === 'stage' ? undefined : (el.dataset.voice as Voice))
+
 async function exitStage() {
   const ticket = sequence
   if ((await projects.canLeave()) && ticket === sequence) leave()
 }
 get('exit').onclick = () => void exitStage()
-get('pointer').onclick = () => {
-  leave()
+get('pointer').onclick = get('ready').onclick = pointer
+function pointer() {
+  if (mode === 'pointer') return
+  if (pedal.busy) {
+    notify('Finish the take before switching inputs.')
+    return
+  }
+  if (mode === 'camera' || mode === 'starting') {
+    leave('', mode === 'camera')
+    if (document.body.classList.contains('live')) return
+  }
   audio.unlock()
   mode = 'pointer'
   const restored = projects.enter()
@@ -464,12 +633,15 @@ get('pointer').onclick = () => {
     scene.seed(s.a, s.b)
     objects.push('wire')
   }
-  notify(
-    touch
-      ? 'Tap strings to play. Draw a circle in empty space for a drum.'
-      : 'Sweep across strings. Drag a line to add one or a circle for a drum.',
-    6,
+  kit.restore(
+    coverPads.map((p) => ({ ...p })),
+    2,
   )
+  for (const pad of coverPads) {
+    audio.warm(pad.sound)
+    objects.push('pad')
+  }
+  dirty = true
 }
 function undo() {
   if (!objects.length) return
@@ -497,6 +669,14 @@ get('mute').onclick = () => {
   el.title = muted ? 'Unmute sound (M)' : 'Mute sound (M)'
   el.setAttribute('aria-label', el.title)
 }
+function focusMode(enabled: boolean) {
+  document.body.classList.toggle('focused', enabled)
+  const control = get('focus')
+  control.setAttribute('aria-pressed', String(enabled))
+  control.title = enabled ? 'Show studio (V)' : 'Focus on instrument (V)'
+  write(control.querySelector('span')!, enabled ? 'Show studio' : 'Focus')
+}
+get('focus').onclick = () => focusMode(!document.body.classList.contains('focused'))
 get('full').hidden = !document.fullscreenEnabled
 get('full').onclick = async () => {
   try {
@@ -512,7 +692,26 @@ document.addEventListener('fullscreenchange', () => {
   get('full').setAttribute('aria-label', label)
 })
 window.addEventListener('keydown', (e) => {
-  if (projects.visible || pedal.panelKey(e)) return
+  if (
+    projects.visible ||
+    helpDialog.open ||
+    e.target instanceof HTMLInputElement ||
+    e.target instanceof HTMLSelectElement
+  )
+    return
+  if (band.key(e)) {
+    e.preventDefault()
+    return
+  }
+  if (pedal.panelKey(e)) return
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && /^[1-7]$/.test(e.key)) {
+    if (!e.repeat) voices[Number(e.key) - 1].click()
+    return
+  }
+  if (e.key === '?') {
+    get('guide').click()
+    return
+  }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
     e.preventDefault()
     if (!e.repeat) projects.show()
@@ -522,13 +721,21 @@ window.addEventListener('keydown', (e) => {
   if (e.repeat || e.altKey || e.ctrlKey || e.metaKey) return
   if ((e.key.toLowerCase() === 'd' || e.key === '+') && !get('kit').hidden) placePad()
   if (e.key.toLowerCase() === 'p') projects.show()
-  if (e.key === 'Escape') void exitStage()
-  if (e.key === 'Backspace') {
+  if (e.key.toLowerCase() === 'v' && !get('focus').hidden) get('focus').click()
+  if (e.key === 'Escape') {
+    if (document.body.classList.contains('focused')) focusMode(false)
+    else void exitStage()
+  }
+  if (!band.voice && e.key === 'Backspace') {
     e.preventDefault()
     undo()
   }
   if (e.key.toLowerCase() === 'm') get('mute').click()
   if (e.key.toLowerCase() === 'f') get('full').click()
+})
+window.addEventListener('keyup', (e) => band.release(e.key.toLowerCase()))
+window.addEventListener('blur', () => {
+  if (band.voice) resetInput()
 })
 // The pointer drives the same segment intersection, endpoint and pitch code.
 // It is also a camera-free way to try the instrument and check the sound.
@@ -550,6 +757,14 @@ function drag(p: Point) {
   push(now(), input)
 }
 canvas.onpointerdown = (e) => {
+  if (mode === 'intro' && e.button === 0) pointer()
+  if (band.voice && mode === 'pointer' && e.button === 0) {
+    canvas.setPointerCapture(e.pointerId)
+    const p = locationOf(e)
+    otherPointers.set(e.pointerId, p)
+    band.point(String(e.pointerId), p)
+    return
+  }
   if (mode !== 'pointer' || dragging !== undefined || e.button !== 0) return
   audio.unlock()
   scene.reset()
@@ -574,6 +789,15 @@ canvas.onpointerdown = (e) => {
   }
 }
 canvas.onpointermove = (e) => {
+  if (band.voice) {
+    const prev = otherPointers.get(e.pointerId)
+    if (prev) {
+      const p = locationOf(e)
+      band.point(String(e.pointerId), p, prev)
+      otherPointers.set(e.pointerId, p)
+    }
+    return
+  }
   if (mode !== 'pointer' || (dragging !== undefined && e.pointerId !== dragging)) return
   if (dragging === undefined && e.buttons) return
   const p = locationOf(e)
@@ -588,6 +812,7 @@ canvas.onpointermove = (e) => {
   }
 }
 canvas.onpointerup = (e) => {
+  if (otherPointers.delete(e.pointerId)) band.release(String(e.pointerId))
   if (mode !== 'pointer' || dragging !== e.pointerId) return
   const p = locationOf(e)
   if (!playing) {
@@ -610,6 +835,7 @@ canvas.onpointerup = (e) => {
   dirty = true
 }
 canvas.onlostpointercapture = canvas.onpointercancel = (e) => {
+  if (otherPointers.delete(e.pointerId)) band.release(String(e.pointerId))
   if (dragging === e.pointerId) {
     scene.reset()
     pen.clear()

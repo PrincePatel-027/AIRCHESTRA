@@ -14,7 +14,10 @@ export { lengths }
 import type { Strike } from './strings'
 import type { DrumHit } from './drums'
 import { isChannel, levels, type Channel } from './mix'
-export type Marker = Strike | DrumHit
+export type Marker =
+  | Strike
+  | DrumHit
+  | { instrument: import('../../../contracts/types').PlayableInstrumentId; note: number }
 
 export const maxLayers = MAX_TRACKS
 export type Command = 'record' | 'pause' | 'undo' | 'clear' | 'hide'

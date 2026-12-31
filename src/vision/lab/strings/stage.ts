@@ -257,7 +257,7 @@ export function stage(canvas: HTMLCanvasElement) {
     render,
     splash,
     beat: drums.hit,
-    echo(s: Marker, time: number) {
+    echo(s: Exclude<Marker, { instrument: string }>, time: number) {
       if ('pad' in s) return drums.hit(s, time, true)
       const wire = { ...s.wire, id: -1 - s.wire.id }
       echoes.set(wire.id, { wire, time })

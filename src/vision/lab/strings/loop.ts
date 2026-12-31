@@ -105,10 +105,15 @@ export function loopPedal(
       g.fillStyle = i * step <= cursor ? ink : '#9a9fb79c'
       g.fillRect(i * step, (height - h) / 2, step * 0.62, h)
     }
-    g.fillStyle = '#fff'
+    g.fillStyle = '#ff7849'
     g.fillRect(cursor, 0, 3, height)
   }
   function update(s: Status) {
+    const pos = s.mode === 'recording' ? s.written : s.cursor
+    const seconds = pos / (context?.sampleRate || 1)
+    label(get('time'), '00:' + seconds.toFixed(1).padStart(4, '0'))
+    get('timeline').style.setProperty('--pos', (s.length ? (pos / s.length) * 100 : 0) + '%')
+
     if (s.layers < layers.length) {
       layers.length = s.layers
       desk.sync(layers, s.layers)
@@ -203,7 +208,7 @@ export function loopPedal(
       // The dev server serves ES modules directly. Production uses the
       // bundled worklet with all dependencies local to the lab.
       const url = import.meta.env.DEV
-        ? new URL('./loop.worklet.ts', document.baseURI).href
+        ? new URL('/src/vision/lab/strings/loop.worklet.ts', document.baseURI).href
         : workletUrl
       await ctx.audioWorklet.addModule(url)
       if (ctx !== context || ctx.state === 'closed') return
@@ -289,6 +294,10 @@ export function loopPedal(
       else void connect(ctx, audio.output())
     },
     close() {
+      label(get('time'), '00:00.0')
+      get('timeline').style.setProperty('--pos', '0%')
+      panel.dataset.mode = 'idle'
+      meter.hidden = pause.hidden = undo.hidden = true
       session++
       layers = []
       timing.reset()

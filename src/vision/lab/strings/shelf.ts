@@ -44,6 +44,7 @@ export function shelf(stage: {
   let persisted = false
 
   function status(text: string, error = false) {
+    get('project-title').textContent = current?.name ?? 'Untitled session'
     button.dataset.save = error ? 'error' : text
     button.title = 'Projects · ' + text + ' (P)'
     summary.textContent = text

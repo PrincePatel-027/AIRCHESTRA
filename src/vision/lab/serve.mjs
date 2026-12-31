@@ -15,7 +15,15 @@ const config = {
   build: {
     outDir: 'node_modules/.airchestra-lab',
     emptyOutDir: true,
-    rolldownOptions: { input: entry },
+    rolldownOptions: {
+      input: strings
+        ? [
+            entry,
+            fileURLToPath(new URL('./index.html', import.meta.url)),
+            fileURLToPath(new URL('../../../index.html', import.meta.url)),
+          ]
+        : entry,
+    },
   },
 }
 await build(config)
