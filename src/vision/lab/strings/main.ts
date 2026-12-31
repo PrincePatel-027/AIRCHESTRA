@@ -35,9 +35,13 @@ let dragging: number | undefined,
   playing = false
 let timeout: number | undefined
 const now = () => performance.now() / 1000
-const pedal = loopPedal(audio, (s) => {
-  if (!audio.muted) view.echo(s, now())
-})
+const pedal = loopPedal(
+  audio,
+  (s) => {
+    if (!audio.muted) view.echo(s, now())
+  },
+  notify,
+)
 function hit(s: Strike) {
   const delay = 0.008 * batch++
   view.splash(s, now() + delay)

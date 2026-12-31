@@ -107,6 +107,24 @@
         </svg>
       </button>
     </div>
+    <div id="wav" role="group" aria-label="WAV export" hidden>
+      <button id="save-wav" aria-keyshortcuts="S" title="Download the recorded layers as WAV (S)">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" />
+        </svg>
+        <span>Save WAV</span>
+      </button>
+      <select
+        id="cycles"
+        aria-label="Repetitions in the WAV file"
+        title="How many times to repeat the loop in the file"
+      >
+        <option value="1">1×</option>
+        <option value="2">2×</option>
+        <option value="4">4×</option>
+        <option value="8">8×</option>
+      </select>
+    </div>
     <div id="loop-error" role="status" hidden>Looping unavailable. You can still play live.</div>
     <div id="foot" hidden>
       <span id="indicator"></span>

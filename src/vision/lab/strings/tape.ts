@@ -23,7 +23,9 @@ export type Status = {
   written: number
   peaks: number[]
 }
-export type Message = Status | { echo: Marker }
+export type MixRequest = { request: number; mix: Float32Array<ArrayBuffer> }
+export type Message = Status | { echo: Marker } | MixRequest | { request: number; mix: null }
+const playbackGain = (layers: number) => (layers ? 0.88 / Math.sqrt(layers) : 0)
 
 // The standalone lab copies only its own live synth into a circular buffer.
 // The playhead is an integer sample index, independent of video and browser paints.
@@ -170,7 +172,7 @@ export function tape(rate: number, echo: (s: Marker) => void) {
         pending.samples[cursor] = live * Math.min(1, written / Math.max(1, edge * 0.25))
         written++
       }
-      const level = takes.length ? 0.88 / Math.sqrt(takes.length) : 0
+      const level = playbackGain(takes.length)
       const blend = fade / edge
       output[i] = last = sample * level * blend + last * (1 - blend)
       if (fade < edge) fade++
@@ -181,7 +183,26 @@ export function tape(rate: number, echo: (s: Marker) => void) {
       if (written === length) finish()
     }
   }
+  // Committed takes are immutable. Snapshot their references at the click,
+  // so even an undo or a new recording cannot change half of the download.
+  // Bound work per audio callback and never advance the live playhead here.
+  function mixdown(target: Float32Array) {
+    if (!takes.length || pending || target.length !== length) return
+    const sources = takes.map((t) => t.samples)
+    const gain = playbackGain(sources.length)
+    let pos = 0
+    return () => {
+      const end = Math.min(target.length, pos + 2048)
+      for (; pos < end; pos++) {
+        let sum = 0
+        for (let k = 0; k < sources.length; k++) sum += sources[k][pos]
+        target[pos] = sum * gain
+      }
+      return pos === target.length
+    }
+  }
   return {
+    mixdown,
     command,
     render,
     status(): Status {
