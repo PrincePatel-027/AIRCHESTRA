@@ -3,6 +3,8 @@ import { drumVoices } from './percussion'
 import type { DrumHit, Sound } from './drums'
 import type { Strike, Wire } from './strings'
 
+export const MASTER_GAIN = 0.65
+
 // A plucked string's pickup position suppresses some harmonics. High
 // partials fade first. Each mode can follow the moving endpoint in flight.
 const frequency = (pitch: number) => 440 * 2 ** ((pitch - 69) / 12)
@@ -17,7 +19,7 @@ export function instrument() {
     if (!ctx || ctx.state === 'closed') {
       ctx = new AudioContext({ sampleRate: SAMPLE_RATE, latencyHint: 'interactive' })
       master = ctx.createGain()
-      master.gain.value = muted ? 0 : 0.65
+      master.gain.value = muted ? 0 : MASTER_GAIN
       master.connect(ctx.destination)
     }
     if (ctx.state === 'suspended') void ctx.resume().catch(() => {})
@@ -108,7 +110,8 @@ export function instrument() {
     toggle() {
       muted = !muted
       if (muted) quiet()
-      if (master && ctx) master.gain.setTargetAtTime(muted ? 0 : 0.65, ctx.currentTime, 0.012)
+      if (master && ctx)
+        master.gain.setTargetAtTime(muted ? 0 : MASTER_GAIN, ctx.currentTime, 0.012)
       return muted
     },
     close() {

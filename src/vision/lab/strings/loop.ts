@@ -9,13 +9,19 @@ import {
   type Marker,
 } from './tape'
 import type { instrument } from './sound'
+import { wavDownload } from './save'
 
 const get = (id: string) => document.getElementById(id)!
 const button = (id: string) => get(id) as HTMLButtonElement
 const label = (el: HTMLElement, text: string) => {
   if (el.textContent !== text) el.textContent = text
 }
-export function loopPedal(audio: ReturnType<typeof instrument>, echo: (strike: Marker) => void) {
+export function loopPedal(
+  audio: ReturnType<typeof instrument>,
+  echo: (strike: Marker) => void,
+  notify: (message: string) => void,
+) {
+  const wav = wavDownload(notify)
   const panel = get('loop'),
     record = button('record'),
     pause = button('loop-play'),
@@ -71,6 +77,7 @@ export function loopPedal(audio: ReturnType<typeof instrument>, echo: (strike: M
       return
     }
     panel.dataset.mode = s.mode
+    wav.update(s)
     const caption = armed ? 'Cancel' : recording ? 'Finish' : s.layers ? 'Add layer' : 'Record loop'
     label(get('loop-action'), caption)
     record.title = caption + ' (L)'
@@ -114,6 +121,7 @@ export function loopPedal(audio: ReturnType<typeof instrument>, echo: (strike: M
     send({ command, seconds: Number(duration.value) })
   }
   function fail() {
+    wav.close()
     node?.port.close()
     node?.disconnect()
     context = undefined
@@ -145,7 +153,8 @@ export function loopPedal(audio: ReturnType<typeof instrument>, echo: (strike: M
       node.connect(output)
       node.onprocessorerror = fail
       node.port.onmessage = ({ data }: MessageEvent<Message>) => {
-        if ('echo' in data) {
+        if ('request' in data) wav.receive(data.request, data.mix)
+        else if ('echo' in data) {
           if (!panel.hidden) echo(data.echo)
         } else {
           update(data)
@@ -157,6 +166,11 @@ export function loopPedal(audio: ReturnType<typeof instrument>, echo: (strike: M
       if (ctx === context) fail()
     }
   }
+  wav.button.onclick = () => {
+    if (!node || !state) return
+    audio.unlock()
+    wav.start(node, state)
+  }
   record.onclick = () => control('record')
   pause.onclick = () => control('pause')
   undo.onclick = () => control('undo')
@@ -167,6 +181,7 @@ export function loopPedal(audio: ReturnType<typeof instrument>, echo: (strike: M
       else void connect(ctx, audio.output())
     },
     close() {
+      wav.close()
       panel.hidden = true
       if (context?.state === 'closed') state = undefined
       get('loop-error').hidden = true
@@ -183,7 +198,13 @@ export function loopPedal(audio: ReturnType<typeof instrument>, echo: (strike: M
     },
     key(e: KeyboardEvent) {
       if (panel.hidden || e.altKey || e.metaKey || e.ctrlKey) return
-      if (e.target === duration && e.key === ' ') return
+      if (e.target instanceof HTMLSelectElement && e.key === ' ') return
+      if (e.key.toLowerCase() === 's') {
+        if (e.target instanceof HTMLSelectElement && e.target.id === 'sound') return
+        e.preventDefault()
+        if (!e.repeat) wav.button.click()
+        return
+      }
       const key = e.key.toLowerCase()
       const action = key === 'l' ? record : key === 'z' ? undo : key === ' ' ? pause : undefined
       if (action && !action.hidden) {

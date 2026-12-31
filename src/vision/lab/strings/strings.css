@@ -598,3 +598,88 @@ p {
     left: 12px;
   }
 }
+
+body:not(.live) #wav {
+  display: none;
+}
+#wav {
+  position: absolute;
+  z-index: 3;
+  right: 4vw;
+  bottom: 26px;
+  display: flex;
+  align-items: center;
+  border: 1px solid #99f6e24d;
+  background: #0c1721ed;
+  border-radius: 24px;
+  color: #adf6e3;
+}
+#save-wav {
+  height: 42px;
+  color: inherit;
+  font-size: 14px;
+  padding: 0 14px;
+  border: none;
+  gap: 7px;
+  background: transparent;
+}
+#save-wav:hover {
+  background: #9afae217;
+}
+#save-wav:disabled {
+  opacity: 0.72;
+  cursor: progress;
+}
+#cycles {
+  font: 550 14px system-ui;
+  color: inherit;
+  background: transparent;
+  border: none;
+  border-left: 1px solid #99f6e23d;
+  padding: 0 5px;
+  margin-right: 9px;
+  cursor: pointer;
+}
+#cycles option {
+  background: #0b0d19;
+  color: #f6f6ff;
+}
+@media (max-width: 1040px) {
+  #wav {
+    bottom: auto;
+    top: 84px;
+    right: 16px;
+  }
+  #save-wav {
+    height: 36px;
+    font-size: 13px;
+    padding: 0 10px;
+  }
+  #cycles {
+    font-size: 13px;
+    padding: 0 3px;
+  }
+}
+@media (max-width: 650px) {
+  #wav {
+    top: 65px;
+    right: 12px;
+  }
+  #wav:not([hidden]) ~ #foot {
+    left: 12px;
+    top: 69px;
+    transform: none;
+    gap: 6px;
+    padding: 5px 8px;
+  }
+}
+@media (max-width: 384px) {
+  #wav:not([hidden]) ~ #foot #count {
+    display: none;
+  }
+}
+@media (max-height: 560px) and (max-width: 1040px) {
+  #wav {
+    top: 57px;
+  }
+}
