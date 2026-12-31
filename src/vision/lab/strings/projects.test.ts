@@ -144,7 +144,7 @@ it('rejects unsupported schemas, invalid layouts and inconsistent audio lengths'
   r.play(frames, 0.3)
   r.record()
   const a = session(r.layers)
-  await expect(unpack({ ...a, data: { ...a.data, v: 2 } as unknown as Project })).rejects.toThrow()
+  await expect(unpack({ ...a, data: { ...a.data, v: 3 } as unknown as Project })).rejects.toThrow()
   await expect(unpack({ ...a, data: { ...a.data, order: ['wire'] } })).rejects.toThrow()
   await expect(unpack({ ...a, data: { ...a.data, rate: 44100 } })).rejects.toThrow()
   const b = { ...r.layers[0], audio: new Blob([new Float32Array(frames - 1)]) }
@@ -158,4 +158,49 @@ it('rejects invalid cue positions and nonfinite samples before restore', async (
   await expect(unpack(session([layer]))).rejects.toThrow()
   samples[20] = NaN
   await expect(unpack(session([pack({ samples, markers: new Map(), count: 0 })]))).rejects.toThrow()
+})
+
+it('opens a previous stage with its original samples and upgrades only the saved copy', async () => {
+  const r = recorder()
+  r.record()
+  r.play(frames, 0.35)
+  r.record()
+  const { audio, markers } = r.layers[0]
+  const a = session()
+  const data: Project = { ...a.data, v: 1, layers: [{ audio, markers }] }
+  const opened = await unpack({ data, meta: describe(data, 'Old take') })
+  expect(data.v).toBe(1)
+  expect(data.layers[0]).not.toHaveProperty('mix')
+  expect(opened.data.v).toBe(2)
+  expect(opened.data.layers[0].mix).toEqual({ name: 'Kick', volume: 1, muted: false, solo: false })
+  const t = recorder()
+  t.t.restore(opened.takes, opened.peaks)
+  const original = r.mix()
+  expect(t.mix().every((x, i) => x === original[i])).toBe(true)
+})
+
+it('round trips mix settings and rejects a damaged channel before loading', async () => {
+  const r = recorder()
+  r.record()
+  r.play(frames, 0.6)
+  r.record()
+  const a = session(r.layers)
+  const mix = { name: 'Low drum', volume: 0.5, muted: false, solo: true }
+  const data: Project = { ...a.data, v: 2, layers: [{ ...r.layers[0], mix }] }
+  const doc = await unpack({ meta: a.meta, data })
+  expect(doc.takes[0].mix).toEqual(mix)
+  const t = recorder()
+  t.t.restore(doc.takes, doc.peaks)
+  expect(t.mix()[64]).toBeCloseTo(r.mix()[64] / 2)
+  for (const patch of [
+    { volume: NaN },
+    { volume: 1.1 },
+    { volume: -1 },
+    { name: ' ' },
+    { muted: true },
+    { solo: 3 },
+  ]) {
+    data.layers[0].mix = { ...mix, ...patch } as typeof mix
+    await expect(unpack({ data, meta: a.meta })).rejects.toThrow()
+  }
 })

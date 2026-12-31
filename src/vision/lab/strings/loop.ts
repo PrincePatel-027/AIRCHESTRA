@@ -11,6 +11,8 @@ import {
 import type { instrument } from './sound'
 import { pack, type Layer, type Loaded } from './projects'
 import { wavDownload } from './save'
+import { mixer } from './mixer'
+import { levels } from './mix'
 
 const get = (id: string) => document.getElementById(id)!
 const button = (id: string) => get(id) as HTMLButtonElement
@@ -40,6 +42,27 @@ export function loopPedal(
   let session = 0
   let layers: Layer[] = []
   let queued: Loaded | undefined
+  const desk = mixer((index, mix, commit) => {
+    if (!layers[index]) return
+    layers[index] = { ...layers[index], mix }
+    send({ adjust: index, mix })
+    if (commit) edited()
+  }, remove)
+  function remove(index: number) {
+    if (
+      !node ||
+      !state ||
+      sending ||
+      (state.mode !== 'playing' && state.mode !== 'paused') ||
+      !layers[index]
+    )
+      return
+    // Commands and subsequent fader changes share one ordered worklet port.
+    send({ remove: index })
+    layers.splice(index, 1)
+    desk.sync(layers, index)
+    edited()
+  }
   function install() {
     if (!node) return
     const restore = queued?.takes ?? []
@@ -75,8 +98,10 @@ export function loopPedal(
   function update(s: Status) {
     if (s.layers < layers.length) {
       layers.length = s.layers
+      desk.sync(layers, s.layers)
       edited()
     }
+    desk.monitor(s)
     const previous = state
     state = s
     const armed = s.mode === 'armed',
@@ -130,6 +155,8 @@ export function loopPedal(
   function control(command: Command) {
     if (!node || !state) return
     audio.unlock()
+    if (command === 'undo' && !sending && (state.mode === 'playing' || state.mode === 'paused'))
+      return remove(layers.length - 1)
     if (command === 'record' && (state.mode === 'idle' || state.mode === 'playing')) {
       if (state.layers >= maxLayers) return
       // A fresh bus excludes the tails of notes already ringing when armed.
@@ -139,6 +166,7 @@ export function loopPedal(
     send({ command, seconds: Number(duration.value) })
   }
   function fail() {
+    desk.close()
     wav.close()
     node?.port.close()
     node?.disconnect()
@@ -174,6 +202,7 @@ export function loopPedal(
         if (data.session !== session) return
         if ('take' in data) {
           layers.push(pack(data.take))
+          desk.sync(layers, layers.length - 1)
           edited()
         } else if ('request' in data) wav.receive(data.request, data.mix)
         else if ('echo' in data) {
@@ -190,6 +219,10 @@ export function loopPedal(
   }
   wav.button.onclick = () => {
     if (!node || !state) return
+    if (!levels(layers).some((g) => g > 0)) {
+      notify('All layers are silent. Open Mixer to bring one up before saving.')
+      return
+    }
     audio.unlock()
     wav.start(node, state)
   }
@@ -197,6 +230,7 @@ export function loopPedal(
   pause.onclick = () => control('pause')
   undo.onclick = () => control('undo')
   return {
+    mixerKey: desk.key,
     get busy() {
       return sending || state?.mode === 'armed' || state?.mode === 'recording'
     },
@@ -211,6 +245,8 @@ export function loopPedal(
       state = undefined
       panel.hidden = true
       layers = doc ? [...doc.data.layers] : []
+      desk.close()
+      desk.sync(layers)
       queued = doc
       install()
     },
@@ -222,6 +258,7 @@ export function loopPedal(
     close() {
       session++
       layers = []
+      desk.sync(layers)
       queued = undefined
       state = undefined
       wav.close()

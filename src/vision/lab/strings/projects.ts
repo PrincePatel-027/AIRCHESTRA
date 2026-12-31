@@ -3,10 +3,12 @@ import { SAMPLE_RATE } from '../../../contracts/constants'
 import { sounds, type Pad, type Sound } from './drums'
 import { LIMIT, type Point, type Wire } from './strings'
 import { lengths, maxLayers, type Take, type Marker } from './tape'
+import { isChannel, levels, type Channel } from './mix'
 
 // A standalone stage saves its own captured sound, not production Studio notes.
 // Blob references let layout-only autosaves reuse completed audio buffers.
-export type Layer = { audio: Blob; markers: Take['markers'] }
+type OriginalLayer = { audio: Blob; markers: Take['markers'] }
+export type Layer = OriginalLayer & { mix: Channel }
 export type Layout = {
   wires: Wire[]
   pads: Pad[]
@@ -17,7 +19,8 @@ export type Layout = {
   duration: number
   cycles: number
 }
-export type Project = Layout & { v: 1; rate: number; layers: Layer[] }
+type Current = Layout & { v: 2; rate: number; layers: Layer[] }
+export type Project = Current | (Layout & { v: 1; rate: number; layers: OriginalLayer[] })
 export type Meta = {
   id: string
   name: string
@@ -27,12 +30,19 @@ export type Meta = {
   seconds: number
 }
 export type Document = { meta: Meta; data: Project }
-export type Loaded = Document & { takes: Take[]; peaks: number[] }
-export const pack = (take: Take): Layer => ({
-  audio: new Blob([take.samples]),
+export type Loaded = { meta: Meta; data: Current; takes: Take[]; peaks: number[] }
+function channel(markers: Take['markers']): Channel {
+  const names = new Set<string>()
+  for (const events of markers.values())
+    for (const hit of events) names.add('pad' in hit ? sounds[hit.pad.sound] : 'Strings')
+  const name = names.size > 2 ? 'Mixed take' : [...names].join(' + ') || 'Take'
+  return { name, volume: 1, solo: false, muted: false }
+}
+export function pack(take: Take): Layer {
   // A strum may schedule another visual hit just beyond a manual cut.
-  markers: new Map([...take.markers].filter(([frame]) => frame < take.samples.length)),
-})
+  const markers = new Map([...take.markers].filter(([frame]) => frame < take.samples.length))
+  return { audio: new Blob([take.samples]), markers, mix: take.mix ?? channel(markers) }
+}
 export function describe(data: Project, name: string, id = crypto.randomUUID() as string): Meta {
   return {
     id,
@@ -165,7 +175,10 @@ function marker(m: Marker, d: Layout) {
 // Validate the entire candidate before touching a running performance.
 export async function unpack({ meta, data: d }: Document): Promise<Loaded> {
   valid(
-    d.v === 1 && d.rate === SAMPLE_RATE && Array.isArray(d.layers) && d.layers.length <= maxLayers,
+    (d.v === 1 || d.v === 2) &&
+      d.rate === SAMPLE_RATE &&
+      Array.isArray(d.layers) &&
+      d.layers.length <= maxLayers,
   )
   valid(isMeta(meta) && d.layers.length === meta.count)
   valid(
@@ -197,36 +210,45 @@ export async function unpack({ meta, data: d }: Document): Promise<Loaded> {
   )
   const frames = (d.layers[0]?.audio.size ?? 0) / 4
   const peaks = Array<number>(64).fill(0)
-  const takes = await Promise.all(
-    d.layers.map(async ({ audio, markers }) => {
+  // Upgrade in memory. Opening a project never rewrites its source record.
+  const counts: number[] = []
+  const layers = d.layers.map(({ audio, markers }, index) => {
+    valid(
+      Number.isInteger(frames) &&
+        frames >= d.rate * 0.25 &&
+        frames <= d.rate * lengths.at(-1)! &&
+        audio instanceof Blob &&
+        audio.size === frames * 4,
+    )
+    valid(markers instanceof Map && markers.size <= 2048)
+    let count = 0
+    for (const [pos, events] of markers) {
+      count += events.length
       valid(
-        Number.isInteger(frames) &&
-          frames >= d.rate * 0.25 &&
-          frames <= d.rate * lengths.at(-1)! &&
-          audio instanceof Blob &&
-          audio.size === frames * 4,
+        Number.isInteger(pos) &&
+          pos >= 0 &&
+          pos < frames &&
+          count <= 2048 &&
+          Array.isArray(events) &&
+          events.every((m) => marker(m, d)),
       )
-      valid(markers instanceof Map && markers.size <= 2048)
-      let count = 0
-      for (const [pos, events] of markers) {
-        count += events.length
-        valid(
-          Number.isInteger(pos) &&
-            pos >= 0 &&
-            pos < frames &&
-            count <= 2048 &&
-            Array.isArray(events) &&
-            events.every((m) => marker(m, d)),
-        )
-      }
+    }
+    counts.push(count)
+    const mix = d.v === 1 ? channel(markers) : d.layers[index].mix
+    valid(isChannel(mix))
+    return { audio, markers, mix }
+  })
+  const gains = levels(layers)
+  const takes = await Promise.all(
+    layers.map(async ({ audio, markers, mix }, index) => {
       const samples = new Float32Array(await audio.arrayBuffer())
       for (let i = 0; i < frames; i++) {
         valid(Number.isFinite(samples[i]))
         const bin = Math.floor((i * peaks.length) / frames)
-        peaks[bin] = Math.max(peaks[bin], Math.abs(samples[i]))
+        peaks[bin] = Math.max(peaks[bin], Math.abs(samples[i]) * gains[index])
       }
-      return { markers, count, samples }
+      return { markers, count: counts[index], samples, mix }
     }),
   )
-  return { meta, data: d, takes, peaks }
+  return { meta, data: { ...d, v: 2, layers }, takes, peaks }
 }

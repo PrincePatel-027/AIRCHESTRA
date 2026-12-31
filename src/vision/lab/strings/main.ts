@@ -72,7 +72,7 @@ function snapshot(): Project {
   const strings = scene.snapshot(),
     drums = kit.snapshot()
   return {
-    v: 1,
+    v: 2,
     rate: SAMPLE_RATE,
     wires: strings.wires,
     pads: drums.pads,
@@ -512,7 +512,7 @@ document.addEventListener('fullscreenchange', () => {
   get('full').setAttribute('aria-label', label)
 })
 window.addEventListener('keydown', (e) => {
-  if (projects.visible) return
+  if (projects.visible || pedal.mixerKey(e)) return
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
     e.preventDefault()
     if (!e.repeat) projects.show()

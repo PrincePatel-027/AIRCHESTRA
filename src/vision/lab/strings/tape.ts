@@ -6,15 +6,21 @@ import {
 } from '../../../contracts/constants'
 import type { Strike } from './strings'
 import type { DrumHit } from './drums'
+import { isChannel, levels, type Channel } from './mix'
 export type Marker = Strike | DrumHit
 
 const bar = ((60 / DEFAULT_BPM) * DEFAULT_TIME_SIG[0] * 4) / DEFAULT_TIME_SIG[1]
 export const lengths = [bar, bar * 2, bar * DEFAULT_LOOP_BARS]
 export const maxLayers = MAX_TRACKS
 export type Command = 'record' | 'pause' | 'undo' | 'clear' | 'hide'
-export type Action = { command: Command; seconds?: number } | { hit: Marker; frame: number }
+export type Action =
+  | { command: Command; seconds?: number }
+  | { hit: Marker; frame: number }
+  | { adjust: number; mix: Channel }
+  | { remove: number }
 type Mode = 'idle' | 'armed' | 'recording' | 'playing' | 'paused'
 export type Take = {
+  mix?: Channel
   samples: Float32Array<ArrayBuffer>
   markers: Map<number, Marker[]>
   count: number
@@ -26,6 +32,7 @@ export type Status = {
   length: number
   written: number
   peaks: number[]
+  meters: number[]
 }
 export type MixRequest = { request: number; mix: Float32Array<ArrayBuffer> }
 export type Restore = { session: number; restore: Take[]; peaks: number[] }
@@ -41,6 +48,10 @@ export function tape(rate: number, echo: (s: Marker) => void, commit?: (layer: T
   // copy at the end never detaches the playing audio or copies old layers.
   let copy: Float32Array<ArrayBuffer> | undefined
   const takes: Take[] = []
+  let targets: number[] = []
+  let gains: number[] = []
+  const meters: number[] = []
+  let ramp = 0
   let mode: Mode = 'idle',
     length = 0,
     cursor = 0,
@@ -52,8 +63,16 @@ export function tape(rate: number, echo: (s: Marker) => void, commit?: (layer: T
     fade = 0
   const edge = Math.max(1, Math.round(rate * 0.004))
   const peaks = Array<number>(64).fill(0)
+  function refresh(smooth = false) {
+    targets = levels(takes)
+    ramp = smooth && mode !== 'paused' ? edge : 0
+    if (!ramp) gains = [...targets]
+    meters.length = takes.length
+    meters.fill(0)
+  }
   function reset() {
     takes.length = 0
+    refresh()
     pending = undefined
     copy = undefined
     mode = 'idle'
@@ -82,13 +101,32 @@ export function tape(rate: number, echo: (s: Marker) => void, commit?: (layer: T
       if (copy) copy[end] = pending.samples[end]
     }
     takes.push(pending)
+    refresh()
     if (copy && commit) commit({ ...pending, samples: copy.subarray(0, length) })
     copy = undefined
     pending = undefined
     written = 0
     mode = 'playing'
   }
+  function remove(index: number) {
+    if (pending || !Number.isInteger(index) || !takes[index]) return
+    takes.splice(index, 1)
+    if (!takes.length) reset()
+    else {
+      // Keep the remaining layers at their current phase, including a paused loop.
+      refresh()
+      if (mode === 'playing') fade = 0
+    }
+  }
   function command(action: Action, frame: number) {
+    if ('remove' in action) return remove(action.remove)
+    if ('adjust' in action) {
+      const layer = takes[action.adjust]
+      if (!layer || !Number.isInteger(action.adjust) || !isChannel(action.mix)) return
+      layer.mix = action.mix
+      refresh(true)
+      return
+    }
     if ('hit' in action) {
       // The sound itself determines the start. Markers drive visuals only.
       if (!pending || pending.count >= 2048) return
@@ -108,10 +146,7 @@ export function tape(rate: number, echo: (s: Marker) => void, commit?: (layer: T
         break
       case 'undo':
         if (pending) discard()
-        else if (takes.length) {
-          takes.pop()
-          if (!takes.length) reset()
-        }
+        else remove(takes.length - 1)
         break
       case 'hide':
         if (pending) discard()
@@ -180,10 +215,17 @@ export function tape(rate: number, echo: (s: Marker) => void, commit?: (layer: T
       let sample = 0
       for (let k = 0; k < takes.length; k++) {
         const layer = takes[k]
-        sample += layer.samples[cursor]
+        // Interpolate across audio samples to avoid a step when a fader moves.
+        if (ramp) gains[k] = ramp === 1 ? targets[k] : gains[k] + (targets[k] - gains[k]) / ramp
+        if (!gains[k]) continue
+        const signal = layer.samples[cursor] * gains[k]
+        sample += signal
+        if (!targets[k]) continue
+        meters[k] = Math.max(meters[k], Math.abs(signal))
         const strikes = layer.markers.get(cursor)
         if (strikes) for (let j = 0; j < strikes.length; j++) echo(strikes[j])
       }
+      if (ramp) ramp--
       // Nothing from the replay bus ever feeds the new layer.
       if (mode === 'recording' && pending) {
         pending.samples[cursor] = live * Math.min(1, written / Math.max(1, edge * 0.25))
@@ -207,13 +249,15 @@ export function tape(rate: number, echo: (s: Marker) => void, commit?: (layer: T
   function mixdown(target: Float32Array) {
     if (!takes.length || pending || target.length !== length) return
     const sources = takes.map((t) => t.samples)
+    // refresh replaces the array, so a later fader move cannot affect this file.
+    const mix = targets
     const gain = playbackGain(sources.length)
     let pos = 0
     return () => {
       const end = Math.min(target.length, pos + 2048)
       for (; pos < end; pos++) {
         let sum = 0
-        for (let k = 0; k < sources.length; k++) sum += sources[k][pos]
+        for (let k = 0; k < sources.length; k++) sum += sources[k][pos] * mix[k]
         target[pos] = sum * gain
       }
       return pos === target.length
@@ -226,14 +270,25 @@ export function tape(rate: number, echo: (s: Marker) => void, commit?: (layer: T
       if (!layers.length) return
       length = layers[0].samples.length
       takes.push(...layers)
+      refresh()
       mode = 'paused'
       for (let i = 0; i < peaks.length; i++) peaks[i] = preview[i] ?? 0
     },
     mixdown,
     command,
     render,
-    status(): Status {
-      return { mode, layers: takes.length, cursor, length, written, peaks: [...peaks] }
+    status(resetMeters = false): Status {
+      const readings = mode === 'paused' ? meters.map(() => 0) : [...meters]
+      if (resetMeters) meters.fill(0)
+      return {
+        mode,
+        layers: takes.length,
+        cursor,
+        length,
+        written,
+        peaks: [...peaks],
+        meters: readings,
+      }
     },
     active: () =>
       mode === 'playing' || mode === 'recording' || (mode === 'armed' && takes.length > 0),

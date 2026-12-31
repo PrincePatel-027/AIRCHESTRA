@@ -38,7 +38,7 @@ class StringLoop extends AudioWorkletProcessor {
     }
   }
   private report() {
-    this.port.postMessage({ ...this.engine.status(), session: this.session })
+    this.port.postMessage({ ...this.engine.status(true), session: this.session })
     this.nextUpdate = currentFrame + sampleRate / 30
   }
   process(inputs: Float32Array[][], outputs: Float32Array[][]) {
