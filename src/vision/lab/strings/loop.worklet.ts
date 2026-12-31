@@ -1,4 +1,4 @@
-import { tape, type Action, type MixRequest } from './tape'
+import { tape, type Action, type MixRequest, type Restore } from './tape'
 
 // These globals belong to AudioWorkletGlobalScope, outside the page's DOM lib.
 declare const sampleRate: number, currentFrame: number
@@ -8,16 +8,28 @@ declare class AudioWorkletProcessor {
 declare function registerProcessor(name: string, processor: typeof AudioWorkletProcessor): void
 
 class StringLoop extends AudioWorkletProcessor {
-  private readonly engine = tape(sampleRate, (echo) => this.port.postMessage({ echo }))
+  private session = 0
+  private readonly engine = tape(
+    sampleRate,
+    (echo) => this.port.postMessage({ echo, session: this.session }),
+    (take) => this.port.postMessage({ take, session: this.session }, [take.samples.buffer]),
+  )
   private nextUpdate = 0
   private job?: { data: MixRequest; advance: () => boolean }
   constructor() {
     super()
-    this.port.onmessage = ({ data }: MessageEvent<Action | MixRequest>) => {
+    this.port.onmessage = ({ data }: MessageEvent<Action | MixRequest | Restore>) => {
+      if ('restore' in data) {
+        this.job = undefined
+        this.session = data.session
+        this.engine.restore(data.restore, data.peaks)
+        this.report()
+        return
+      }
       if ('request' in data) {
         const advance = this.engine.mixdown(data.mix)
         if (advance) this.job = { data, advance }
-        else this.port.postMessage({ request: data.request, mix: null })
+        else this.port.postMessage({ request: data.request, mix: null, session: this.session })
         return
       }
       if ('command' in data && data.command === 'clear') this.job = undefined
@@ -26,7 +38,7 @@ class StringLoop extends AudioWorkletProcessor {
     }
   }
   private report() {
-    this.port.postMessage(this.engine.status())
+    this.port.postMessage({ ...this.engine.status(), session: this.session })
     this.nextUpdate = currentFrame + sampleRate / 30
   }
   process(inputs: Float32Array[][], outputs: Float32Array[][]) {
@@ -34,7 +46,7 @@ class StringLoop extends AudioWorkletProcessor {
     if (this.job?.advance()) {
       const { data } = this.job
       this.job = undefined
-      this.port.postMessage(data, [data.mix.buffer])
+      this.port.postMessage({ ...data, session: this.session }, [data.mix.buffer])
     }
     if (currentFrame >= this.nextUpdate && this.engine.active()) this.report()
     return true

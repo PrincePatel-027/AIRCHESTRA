@@ -42,6 +42,19 @@
       </div>
       <nav>
         <button
+          id="projects"
+          title="Projects (P)"
+          aria-label="Projects"
+          aria-keyshortcuts="P Control+S Meta+S"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              d="M3 7V5a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Zm0 3h18"
+            />
+          </svg>
+          <span>Projects</span>
+        </button>
+        <button
           id="undo"
           title="Remove last instrument (Backspace)"
           aria-label="Remove last instrument"
@@ -70,6 +83,10 @@
         <p>Draw strings and drums in the air. Loop them live.</p>
       </div>
       <div id="entry">
+        <div id="resume" hidden>
+          <span id="resume-name"></span>
+          <button id="fresh">Start fresh</button>
+        </div>
         <div class="row">
           <button id="camera">
             <svg viewBox="0 0 24 24">
@@ -84,6 +101,28 @@
         <p id="privacy">Camera stays on this device. No microphone needed.</p>
       </div>
     </main>
+    <div id="project-warning" role="status" hidden></div>
+    <dialog id="shelf" aria-labelledby="project-heading">
+      <div class="shelf-title">
+        <h2 id="project-heading">Projects</h2>
+        <button id="close-projects" aria-label="Close projects" autofocus>
+          <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" /></svg>
+        </button>
+      </div>
+      <p id="project-summary" role="status"></p>
+      <form id="project-save">
+        <label for="project-name">Project name</label>
+        <input id="project-name" autocomplete="off" maxlength="64" required />
+        <div class="shelf-actions">
+          <button id="save-project">Save project</button><button id="save-copy">Save a copy</button>
+        </div>
+      </form>
+      <h3>On this browser</h3>
+      <div id="project-list"></div>
+      <p class="shelf-note">
+        Only instrument settings and recorded layers are saved. Clearing site data removes projects.
+      </p>
+    </dialog>
     <div id="loop" role="group" aria-label="Live loop" hidden>
       <button id="record" aria-keyshortcuts="L">
         <i aria-hidden="true"></i><span id="loop-action">Record loop</span><kbd>L</kbd>

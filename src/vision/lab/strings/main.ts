@@ -1,3 +1,6 @@
+import { SAMPLE_RATE } from '../../../contracts/constants'
+import { shelf } from './shelf'
+import type { Loaded, Project } from './projects'
 import { KEY_FRAME_GAP_MS } from '../../gestures/keys'
 import type { TrackedHand } from '../../hands'
 import { cpuDetector, directDetector } from '../detector'
@@ -41,6 +44,7 @@ const pedal = loopPedal(
     if (!audio.muted) view.echo(s, now())
   },
   notify,
+  () => void projects.save(),
 )
 function hit(s: Strike) {
   const delay = 0.008 * batch++
@@ -62,6 +66,47 @@ const sound = () => picker.value as Sound
 let aspectRatio = 1
 const scene = strings(hit, audio.retune)
 const cover = strings(() => {})
+const duration = get('length') as HTMLSelectElement
+const cycles = get('cycles') as HTMLSelectElement
+function snapshot(): Project {
+  const strings = scene.snapshot(),
+    drums = kit.snapshot()
+  return {
+    v: 1,
+    rate: SAMPLE_RATE,
+    wires: strings.wires,
+    pads: drums.pads,
+    nextWire: strings.next,
+    nextPad: drums.next,
+    sound: sound(),
+    duration: Number(duration.value),
+    cycles: Number(cycles.value),
+    order: [...objects],
+    layers: pedal.layers(),
+  }
+}
+function replace(doc?: Loaded) {
+  resetInput()
+  view.clear()
+  scene.clear()
+  kit.clear()
+  objects.length = 0
+  noticeUntil = 0
+  pedal.load(doc)
+  if (!doc) return
+  const d = doc.data
+  scene.restore(d.wires, d.nextWire)
+  kit.restore(d.pads, d.nextPad)
+  objects.push(...d.order)
+  for (const pad of d.pads) audio.warm(pad.sound)
+  picker.value = d.sound
+  duration.value = String(d.duration)
+  cycles.value = String(d.cycles)
+  colorKit()
+}
+const projects = shelf({ snapshot, replace, reset: resetInput, busy: () => pedal.busy, notify })
+duration.onchange = cycles.onchange = () => void projects.save()
+
 const write = (el: HTMLElement, s: string) => {
   if (el.textContent !== s) el.textContent = s
 }
@@ -111,6 +156,7 @@ function controls() {
   const live = mode === 'camera' || mode === 'pointer'
   document.body.classList.toggle('live', live)
   document.body.classList.toggle('pointer', mode === 'pointer')
+  get('projects').hidden = mode === 'starting'
   if (live) pedal.open()
   document.querySelector('main')!.hidden = live
   video.hidden = mode !== 'camera'
@@ -208,8 +254,8 @@ function resetInput() {
   audio.quiet()
 }
 function leave(message = '') {
+  const disconnected = mode === 'camera' && !!message
   sequence++
-  pedal.close()
   clearTimeout(timeout)
   session?.stop()
   session = undefined
@@ -220,6 +266,17 @@ function leave(message = '') {
   stream = undefined
   video.srcObject = null
   resetInput()
+  // An unexpected camera failure must not discard the in-memory project,
+  // especially when storage is full and WAV export is the only backup.
+  if (disconnected) {
+    pedal.suspend()
+    mode = 'pointer'
+    controls()
+    notify('Camera stopped. Your stage is here. Use the pointer or save a WAV.', 8)
+    return
+  }
+  if (mode === 'camera' || mode === 'pointer') projects.leave()
+  pedal.close()
   view.clear()
   scene.clear()
   kit.clear()
@@ -235,12 +292,15 @@ function push(t: number, input: Player[]) {
   dirty = true
   const before = scene.wires.length
   batch = 0
+  const tuning = scene.editing && !scene.draft
   scene.frame(t, input, true)
+  if (tuning && !scene.editing) void projects.save()
   placed(before)
 }
 function placed(before: number) {
   if (scene.wires.length > before) {
     objects.push('wire')
+    void projects.save()
     notify(
       mode === 'pointer'
         ? touch
@@ -264,6 +324,7 @@ function placePad(shape?: Pick<Pad, 'center' | 'radius'>) {
   dirty = true
   audio.warm(name)
   objects.push('pad')
+  void projects.save()
   notify(
     mode === 'pointer'
       ? 'Tap the drum to play it.'
@@ -280,6 +341,7 @@ function colorKit() {
 }
 colorKit()
 picker.onchange = () => {
+  void projects.save()
   colorKit()
   notify(
     mode === 'camera'
@@ -335,6 +397,7 @@ async function start() {
     }
     clearTimeout(timeout)
     mode = 'camera'
+    projects.enter()
     controls()
     session = monitorSession({
       track,
@@ -357,14 +420,16 @@ async function start() {
       },
       emitVisionStats() {},
       emitHandFrame(frame, seen) {
-        if (!active()) return
+        if (!active() || projects.visible) return
         const before = scene.wires.length
         dirty = true
         lastSeen = now()
         batch = 0
         tracks = seen
+        const tuning = scene.editing && !scene.draft
         const editing = !!scene.editing
         players = scene.hands(frame.time, seen)
+        if (tuning && !scene.editing) void projects.save()
         const shape = pen.frame(frame.time, players, aspectRatio, editing || !!scene.editing)
         if (shape) placePad(shape)
         else kit.frame(frame.time, seen, players)
@@ -383,12 +448,18 @@ async function start() {
   }
 }
 camera.onclick = () => void start()
-get('exit').onclick = () => leave()
+async function exitStage() {
+  const ticket = sequence
+  if ((await projects.canLeave()) && ticket === sequence) leave()
+}
+get('exit').onclick = () => void exitStage()
 get('pointer').onclick = () => {
   leave()
   audio.unlock()
   mode = 'pointer'
+  const restored = projects.enter()
   controls()
+  if (restored) return
   for (const s of cover.wires) {
     scene.seed(s.a, s.b)
     objects.push('wire')
@@ -415,6 +486,7 @@ function undo() {
   origin = undefined
   dragging = undefined
   noticeUntil = 0
+  void projects.save()
 }
 get('undo').onclick = undo
 get('mute').onclick = () => {
@@ -440,10 +512,17 @@ document.addEventListener('fullscreenchange', () => {
   get('full').setAttribute('aria-label', label)
 })
 window.addEventListener('keydown', (e) => {
+  if (projects.visible) return
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+    e.preventDefault()
+    if (!e.repeat) projects.show()
+    return
+  }
   pedal.key(e)
   if (e.repeat || e.altKey || e.ctrlKey || e.metaKey) return
   if ((e.key.toLowerCase() === 'd' || e.key === '+') && !get('kit').hidden) placePad()
-  if (e.key === 'Escape') leave()
+  if (e.key.toLowerCase() === 'p') projects.show()
+  if (e.key === 'Escape') void exitStage()
   if (e.key === 'Backspace') {
     e.preventDefault()
     undo()
@@ -547,6 +626,12 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     pedal.suspend()
     resetInput()
+  }
+})
+window.addEventListener('beforeunload', (e) => {
+  if (projects.unsaved) {
+    e.preventDefault()
+    e.returnValue = true
   }
 })
 window.addEventListener('pagehide', () => {

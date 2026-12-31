@@ -14,7 +14,11 @@ export const maxLayers = MAX_TRACKS
 export type Command = 'record' | 'pause' | 'undo' | 'clear' | 'hide'
 export type Action = { command: Command; seconds?: number } | { hit: Marker; frame: number }
 type Mode = 'idle' | 'armed' | 'recording' | 'playing' | 'paused'
-type Take = { samples: Float32Array; markers: Map<number, Marker[]>; count: number }
+export type Take = {
+  samples: Float32Array<ArrayBuffer>
+  markers: Map<number, Marker[]>
+  count: number
+}
 export type Status = {
   mode: Mode
   layers: number
@@ -24,12 +28,18 @@ export type Status = {
   peaks: number[]
 }
 export type MixRequest = { request: number; mix: Float32Array<ArrayBuffer> }
-export type Message = Status | { echo: Marker } | MixRequest | { request: number; mix: null }
+export type Restore = { session: number; restore: Take[]; peaks: number[] }
+export type Message = (
+  Status | { echo: Marker } | { take: Take } | MixRequest | { request: number; mix: null }
+) & { session: number }
 const playbackGain = (layers: number) => (layers ? 0.88 / Math.sqrt(layers) : 0)
 
 // The standalone lab copies only its own live synth into a circular buffer.
 // The playhead is an integer sample index, independent of video and browser paints.
-export function tape(rate: number, echo: (s: Marker) => void) {
+export function tape(rate: number, echo: (s: Marker) => void, commit?: (layer: Take) => void) {
+  // Write the autosave copy alongside the live buffer. Transferring this
+  // copy at the end never detaches the playing audio or copies old layers.
+  let copy: Float32Array<ArrayBuffer> | undefined
   const takes: Take[] = []
   let mode: Mode = 'idle',
     length = 0,
@@ -45,6 +55,7 @@ export function tape(rate: number, echo: (s: Marker) => void) {
   function reset() {
     takes.length = 0
     pending = undefined
+    copy = undefined
     mode = 'idle'
     cursor = written = length = start = 0
     peaks.fill(0)
@@ -53,6 +64,7 @@ export function tape(rate: number, echo: (s: Marker) => void) {
     if (!pending) return
     if (written < Math.min(rate * 0.25, length)) {
       pending = undefined
+      copy = undefined
       mode = takes.length ? beforeArm : 'idle'
       if (!takes.length) reset()
       written = 0
@@ -67,8 +79,11 @@ export function tape(rate: number, echo: (s: Marker) => void) {
     for (let i = 0; i < n; i++) {
       const end = (start + written - i - 1) % length
       pending.samples[end] *= i / n
+      if (copy) copy[end] = pending.samples[end]
     }
     takes.push(pending)
+    if (copy && commit) commit({ ...pending, samples: copy.subarray(0, length) })
+    copy = undefined
     pending = undefined
     written = 0
     mode = 'playing'
@@ -120,11 +135,13 @@ export function tape(rate: number, echo: (s: Marker) => void) {
         beforeArm = mode
         start = cursor
         pending = { samples: new Float32Array(length), markers: new Map(), count: 0 }
+        if (commit) copy = new Float32Array(length)
         mode = 'armed'
         break
     }
   }
   function discard() {
+    copy = undefined
     pending = undefined
     written = 0
     if (!takes.length) reset()
@@ -170,6 +187,7 @@ export function tape(rate: number, echo: (s: Marker) => void) {
       // Nothing from the replay bus ever feeds the new layer.
       if (mode === 'recording' && pending) {
         pending.samples[cursor] = live * Math.min(1, written / Math.max(1, edge * 0.25))
+        if (copy) copy[cursor] = pending.samples[cursor]
         written++
       }
       const level = playbackGain(takes.length)
@@ -202,6 +220,15 @@ export function tape(rate: number, echo: (s: Marker) => void) {
     }
   }
   return {
+    restore(layers: Take[], preview: number[]) {
+      reset()
+      last = fade = 0
+      if (!layers.length) return
+      length = layers[0].samples.length
+      takes.push(...layers)
+      mode = 'paused'
+      for (let i = 0; i < peaks.length; i++) peaks[i] = preview[i] ?? 0
+    },
     mixdown,
     command,
     render,

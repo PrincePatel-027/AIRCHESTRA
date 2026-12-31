@@ -219,6 +219,22 @@ export function strings(strike: (s: Strike) => void, retune: (w: Wire) => void =
     }
   }
   return {
+    snapshot() {
+      // A pinch can still be moving a string when a take finishes.
+      return {
+        next,
+        wires: wires.map((w) => {
+          for (const grip of grips.values())
+            if (grip.wire === w && grip.original) return { ...grip.original }
+          return { ...w }
+        }),
+      }
+    },
+    restore(saved: Wire[], serial: number) {
+      reset()
+      wires.splice(0, wires.length, ...saved)
+      next = serial
+    },
     wires,
     frame,
     reset,
