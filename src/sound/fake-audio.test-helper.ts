@@ -33,11 +33,12 @@ export class FakeContext {
       connect: vi.fn(),
       disconnect: vi.fn(),
       gain: param(1),
-      threshold: param(),
-      knee: param(),
-      ratio: param(),
-      attack: param(),
-      release: param(),
+      // Web Audio DynamicsCompressorNode defaults, so a parameter the rack never sets is caught.
+      threshold: param(-24),
+      knee: param(30),
+      ratio: param(12),
+      attack: param(0.003),
+      release: param(0.25),
     }
     this.nodes.push(n)
     return n
