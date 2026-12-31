@@ -1,10 +1,15 @@
 import type {
   ControlChange,
   HitLog,
+  NoteEvent,
+  NoteOff,
+  PitchBend,
   VisionStats,
 } from '../src/contracts/types';
 
-/** Which arm a run belongs to. 'continuous' is for theremin: no predictor, no hit rows (TECH_SPEC A14.4). */
+/** Which arm a run belongs to. 'continuous' is for theremin: no predictor, no hit rows (TECH_SPEC A14.4).
+ *  A continuous run records the theremin's note:on, note:off, note:bend and control rows instead
+ *  (TECH_SPEC A6.7, INSTRUMENTS A4.6, TEST_MATRIX T-L7-01/T-L7-05). */
 export type BenchMode = 'predict-on' | 'predict-off' | 'continuous';
 
 export type LatencyColumns = {
@@ -33,6 +38,28 @@ export type BenchRow =
       mode: BenchMode;
       latency: LatencyColumns;
       control: ControlChange;
+    }
+  | {
+      rowType: 'note-on';
+      ctxTime: number;
+      mode: BenchMode;
+      latency: LatencyColumns;
+      on: NoteEvent;
+    }
+  | {
+      rowType: 'note-off';
+      ctxTime: number;
+      mode: BenchMode;
+      latency: LatencyColumns;
+      off: NoteOff;
+      instrument: NoteEvent['instrument']; // from the note:on with the same id; NoteOff carries no instrument
+    }
+  | {
+      rowType: 'bend';
+      ctxTime: number;
+      mode: BenchMode;
+      latency: LatencyColumns;
+      bend: PitchBend;
     };
 
 export const CSV_COLUMNS = [
@@ -55,6 +82,10 @@ export const CSV_COLUMNS = [
   'timeSource',
   'param',
   'value',
+  'eventTime', // the event's own `time` (note:on/off/bend, control): frame time, which hand-loss checks need
+  'velocity',
+  'semitones',
+  'source',
 ] as const;
 
 type Cell = string | number | boolean | undefined;
@@ -89,6 +120,10 @@ function rowCells(r: BenchRow): Record<(typeof CSV_COLUMNS)[number], Cell> {
     timeSource: undefined,
     param: undefined,
     value: undefined,
+    eventTime: undefined,
+    velocity: undefined,
+    semitones: undefined,
+    source: undefined,
   };
   if (r.rowType === 'hit') {
     const h = r.hit;
@@ -117,6 +152,39 @@ function rowCells(r: BenchRow): Record<(typeof CSV_COLUMNS)[number], Cell> {
       timeSource: s.timeSource,
     };
   }
+  if (r.rowType === 'note-on') {
+    const n = r.on;
+    return {
+      ...empty,
+      ...base,
+      instrument: n.instrument,
+      noteId: n.id,
+      note: n.note,
+      eventTime: n.time,
+      velocity: n.velocity,
+      source: n.source,
+    };
+  }
+  if (r.rowType === 'note-off') {
+    return {
+      ...empty,
+      ...base,
+      instrument: r.instrument,
+      noteId: r.off.id,
+      eventTime: r.off.time,
+    };
+  }
+  if (r.rowType === 'bend') {
+    const b = r.bend;
+    return {
+      ...empty,
+      ...base,
+      instrument: b.instrument,
+      noteId: b.noteId, // empty = every sounding note of the instrument
+      semitones: b.semitones,
+      eventTime: b.time,
+    };
+  }
   const c = r.control;
   return {
     ...empty,
@@ -124,7 +192,7 @@ function rowCells(r: BenchRow): Record<(typeof CSV_COLUMNS)[number], Cell> {
     instrument: c.instrument,
     param: c.param,
     value: c.value,
-    confirmedTime: undefined,
+    eventTime: c.time,
   };
 }
 
