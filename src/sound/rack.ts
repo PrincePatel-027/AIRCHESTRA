@@ -86,8 +86,8 @@ export async function buildRack(ctx: BaseAudioContext, options: RackOptions = {}
       if (failed) throw failed.reason
     },
     noteOn(e) {
-      // shortcut: theremin (Tone Synth) and MAX_VOICES stealing are not built yet (TASKS L2.4); a note of an
-      // instrument that is not ready, or whose set has no file for the note, stays silent.
+      // shortcut: theremin (Tone Synth) is not built yet (TASKS L2.4); a note of an instrument that is not ready,
+      // or whose set has no file for the note, stays silent. voices.add() steals the oldest voice past MAX_VOICES.
       if (e.instrument === 'vocal') return
       const set = sets.get(e.instrument)
       const pick = set && pickSample(INSTRUMENTS[e.instrument], e.note, e.velocity)
