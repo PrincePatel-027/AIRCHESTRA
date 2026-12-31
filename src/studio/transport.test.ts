@@ -264,7 +264,30 @@ describe('transport', () => {
       expect(o.stopTime - o.startTime).toBeCloseTo(CLICK_LENGTH_S, 12)
       expect(o.connections[0]).toBe(h.gains[0])
     }
+    expect(h.gains[0]?.gain.value).toBe(0.02)
     expect(h.gains[0]?.connections[0]).toBe(h.raw.destination)
+  })
+
+  it('moves scheduled clicks onto a new 6/8 meter while playing', () => {
+    const h = makeHarness()
+    h.transport.setMetronome(true)
+    h.transport.play() // count-in from 10.0, loopStart 12.0
+    h.runWindows(10, 26) // scheduled through 12.6; the last window runs at currentTime 12.4
+    expect(h.oscillators.map((o) => o.startTime)).toEqual([10, 10.5, 11, 11.5, 12, 12.5])
+
+    h.transport.setTimeSig([6, 8])
+
+    expect(h.gains[0]?.disconnected).toBe(true) // drops the old grid's 12.5 click
+    expect(h.transport.getState()).toMatchObject({ timeSig: [6, 8], loopStart: 12 })
+    h.runWindows(12.6, 10) // windows through 13.6
+    expect(h.oscillators.slice(6).map((o) => [o.startTime, o.frequency.value])).toEqual([
+      [12.5, CLICK_HZ],
+      [12.75, CLICK_HZ],
+      [13, CLICK_HZ],
+      [13.25, CLICK_HZ],
+      [13.5, DOWNBEAT_CLICK_HZ],
+    ])
+    for (const o of h.oscillators.slice(6)) expect(o.connections[0]).toBe(h.gains[1])
   })
 
   it('counts in one bar of the current time signature: six eighths in 6/8', () => {

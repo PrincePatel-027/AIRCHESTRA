@@ -9,7 +9,8 @@ export const PLAYBACK_WINDOW_S = 0.1 // the metronome is scheduled in the window
 export const CLICK_LENGTH_S = 0.005
 export const CLICK_HZ = 1500
 export const DOWNBEAT_CLICK_HZ = 2500
-export const CLICK_GAIN = 0.3 // not in TECH_SPEC 12.6; leaves headroom under the mix
+/** L2 peaks at 0.98, so a louder click direct to ctx.destination can clip the combined signal. */
+export const CLICK_GAIN = 0.02
 
 const EPSILON_S = 1e-9 // two times closer than this are the same beat
 
