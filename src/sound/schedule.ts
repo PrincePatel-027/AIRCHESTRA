@@ -5,6 +5,7 @@ import type { InstrumentId, NoteCancel, NoteOff, PitchBend, Seconds } from '../c
 // Lane parameters, TECH_SPEC 12.6 (start values, not shared constants).
 export const VEL_GAIN_FLOOR = 0.1
 export const BEND_SMOOTH_S = 0.01
+export const MAX_VOICES = 32 // per rack; the oldest voice is stolen with a GHOST_FADE_MS fade
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x))
 
@@ -80,20 +81,32 @@ export function createVoiceTable(now: () => Seconds): VoiceTable {
     voice.stop(to)
   }
 
+  // Forget the voice, then stop it at its start if it has not begun, else fade it over GHOST_FADE_MS.
+  function cut(voice: ScheduledVoice, time: Seconds) {
+    voices.delete(voice.id)
+    const plan = planCancel(voice.start, time, now())
+    if (plan.kind === 'silent') {
+      voice.stop(plan.stopAt)
+      return
+    }
+    fadeOut(voice, plan.from, plan.to)
+  }
+
   return {
     add(voice) {
+      // MAX_VOICES: the Map keeps insertion order, so its first entry is the oldest voice; steal it now.
+      // shortcut: a voice already fading after note:off or cancel has left the table and is not counted; it stops
+      // by itself within RELEASE_MS (at most 250 ms). Count those too if the bench shows graph growth.
+      if (!voices.has(voice.id) && voices.size >= MAX_VOICES) {
+        const oldest = voices.values().next().value
+        if (oldest) cut(oldest, now())
+      }
       voices.set(voice.id, voice)
     },
     cancel(e) {
       const voice = voices.get(e.id)
       if (!voice) return // unknown or already finished: no-op
-      voices.delete(e.id)
-      const plan = planCancel(voice.start, e.time, now())
-      if (plan.kind === 'silent') {
-        voice.stop(plan.stopAt)
-        return
-      }
-      fadeOut(voice, plan.from, plan.to)
+      cut(voice, e.time)
     },
     release(e) {
       const voice = voices.get(e.id)
