@@ -902,3 +902,232 @@ nav #projects {
     margin-bottom: 4px;
   }
 }
+
+/* Keep the performance and transport available while the mixer is open. */
+#mix {
+  gap: 7px;
+  padding: 0 13px;
+  font-size: 14px;
+}
+#mix[aria-expanded='true'],
+#mix.filtered {
+  color: #a1f0dd;
+  border-color: #a1f0dd85;
+  background: #a1f0dd16;
+}
+#mixer {
+  --inset: clamp(14px, 4vw, 66px);
+  position: absolute;
+  bottom: max(92px, calc(env(safe-area-inset-bottom) + 70px));
+  right: var(--inset);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  width: min(357px, calc(100vw - 2 * var(--inset)));
+  max-height: calc(100dvh - 195px);
+  background: linear-gradient(135deg, #181e31f7, #0d101eee);
+  border: 1px solid #dfebff30;
+  border-radius: 22px;
+  box-shadow: 0 18px 44px #0006;
+  backdrop-filter: blur(18px);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+#channels {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 17px 3px;
+  scrollbar-width: thin;
+  scrollbar-color: #8491b580 transparent;
+}
+.mix-head,
+.mix-info,
+.faders {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mix-head {
+  padding: 13px 13px 12px 18px;
+}
+#mix-status {
+  font-size: 12px;
+  color: #b6bfd4;
+  margin-right: auto;
+}
+#mixer-title {
+  font-size: 20px;
+  letter-spacing: -0.6px;
+  font-weight: 600;
+  margin: 0 4px 0 0;
+}
+#mixer button {
+  font-size: 12px;
+  height: 31px;
+  padding: 0 10px;
+  color: #dde0ed;
+  transition: background 0.15s;
+}
+#mixer button:hover {
+  transform: none;
+}
+#mixer button:focus-visible,
+#mixer input:focus-visible {
+  outline: 2px solid #93f1ff;
+  outline-offset: 2px;
+}
+#mixer .remove,
+#mixer #close-mix {
+  padding: 0;
+  width: 31px;
+  flex-shrink: 0;
+}
+#mixer .remove {
+  border: 0;
+  color: #b6bfd4;
+  background: transparent;
+  margin-right: -5px;
+}
+#mixer .remove:disabled {
+  cursor: default;
+  opacity: 0.3;
+}
+#mixer .remove:not(:disabled):hover {
+  background: #fa85941f;
+  color: #ff9fac;
+}
+#mixer svg {
+  width: 17px;
+  height: 17px;
+}
+.channel {
+  border-top: 1px solid #cedaff21;
+  padding: 10px 0 15px;
+}
+.track-number {
+  font:
+    600 12px ui-monospace,
+    monospace;
+  color: var(--accent);
+}
+.track-name {
+  flex: 1;
+  min-width: 0;
+  font: 560 15px/1.4 system-ui;
+  color: #fff;
+  text-overflow: ellipsis;
+  border-radius: 6px;
+  border: 0;
+  padding: 4px;
+  background: transparent;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.track-name:hover,
+.track-name:focus {
+  background: #fff1;
+}
+.silent .track-number,
+.silent .track-name {
+  color: #a2acc7;
+}
+.level {
+  background: #ffffff20;
+  width: 24%;
+  height: 13px;
+  mask-image: repeating-linear-gradient(to right, #000 0 3px, transparent 3px 5px);
+}
+.level i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 55ms linear;
+}
+.silent .level i {
+  display: none;
+}
+.faders {
+  margin-top: 8px;
+  gap: 6px;
+}
+.percent {
+  width: 38px;
+  color: #c9cfe2;
+  text-align: right;
+  margin-right: 5px;
+  font-size: 12px;
+}
+.faders input {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  appearance: none;
+  margin: 0;
+  height: 28px;
+  cursor: pointer;
+  accent-color: var(--accent);
+  background: linear-gradient(to right, var(--accent) var(--amount), #ffffff24 var(--amount))
+    center / 100% 4px no-repeat;
+}
+.faders input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  background: var(--accent);
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  box-shadow: 0 1px 3px #0006;
+}
+#mixer .silence[aria-pressed='true'] {
+  color: #ff9caf;
+  background: #ff7f931a;
+  border-color: #ff7f9399;
+}
+#mixer .solo[aria-pressed='true'] {
+  background: #fdda97;
+  color: #231b14;
+  border-color: #fdda97;
+}
+#mix.silent {
+  color: #ff9caf;
+  border-color: #ff7f9380;
+}
+@media (max-width: 1170px) {
+  #mix span {
+    display: none;
+  }
+  #loop #mix {
+    padding: 0;
+  }
+}
+@media (max-width: 1040px) {
+  #mixer {
+    right: 16px;
+    max-height: calc(100dvh - 232px);
+  }
+}
+@media (max-width: 560px) {
+  #mixer {
+    bottom: 77px;
+    right: var(--inset);
+    max-height: calc(100dvh - 194px);
+  }
+  #channels {
+    padding-inline: 13px;
+  }
+}
+@media (max-width: 385px) {
+  #loop:has(#mix:not([hidden])) #take {
+    display: none;
+  }
+}
+@media (max-height: 560px) {
+  #mixer {
+    bottom: 58px;
+    max-height: calc(100dvh - 158px);
+  }
+  .mix-head {
+    padding-block: 6px;
+  }
+}
