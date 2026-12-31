@@ -9,6 +9,7 @@ function drawInstrumentZones(
   layout: ResolvedInstrument,
   state?: LabCheckState,
   playing?: Set<number>,
+  target?: number,
 ) {
   if (layout.id === 'keys') return
   const { width: w, height: h } = g.canvas
@@ -21,7 +22,12 @@ function drawInstrumentZones(
       const x = line.x0 * w
       const y = state ? PAD_BOTTOM * h : line.y * h
       const width = (line.x1 - line.x0) * w
-      g.fillStyle = state && playing?.has(line.resolvedNote!) ? '#b36c168f' : '#102d27b8'
+      g.fillStyle =
+        state && playing?.has(line.resolvedNote!)
+          ? '#b36c168f'
+          : target !== undefined && target === line.resolvedNote
+            ? '#178961ed'
+            : '#102d27b8'
       g.fillRect(x, y - zoneHeight, width, zoneHeight)
       g.strokeStyle = '#80efc0'
       g.lineWidth = 2
@@ -100,10 +106,21 @@ export function drawHands(
   layout?: ResolvedInstrument,
   state?: LabCheckState,
   playing?: Set<number>,
+  target?: number,
 ) {
   const { width: w, height: h } = g.canvas
   g.clearRect(0, 0, w, h)
-  if (layout) drawInstrumentZones(g, layout, state, playing)
+  if (layout) drawInstrumentZones(g, layout, state, playing, target)
+  drawSkeletons(g, tracks, view, { identity: true, indexOnly: !!state })
+}
+
+export function drawSkeletons(
+  g: CanvasRenderingContext2D,
+  tracks: TrackedHand[],
+  view: FingerView[] | undefined,
+  { identity, indexOnly }: { identity: boolean; indexOnly: boolean },
+) {
+  const { width: w, height: h } = g.canvas
   for (const { id, hand } of tracks) {
     const p = hand.landmarks
     g.strokeStyle = '#0b2e29'
@@ -124,7 +141,7 @@ export function drawHands(
       g.fillStyle =
         finger?.state === 'down'
           ? '#ffbe65'
-          : (!view && (state ? i === 8 : isTip)) || finger?.state === 'ready'
+          : (!view && (indexOnly ? i === 8 : isTip)) || finger?.state === 'ready'
             ? '#80efc0'
             : '#fafafa'
       g.beginPath()
@@ -132,6 +149,7 @@ export function drawHands(
       g.fill()
       g.stroke()
     }
+    if (!identity) continue
     const label = hand.handedness + ' #' + id + ' · ' + Math.round(hand.score * 100) + '% label'
     const x = Math.max(8, Math.min(w - 202, p[0].x * w - 75)),
       y = Math.max(28, Math.min(h - 12, p[0].y * h + 32))

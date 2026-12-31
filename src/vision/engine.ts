@@ -20,7 +20,7 @@ export interface VisionEngineOptions {
   predict: boolean
   now(): number
   id(): string
-  emitNote(event: NoteEvent): void
+  emitNote(event: NoteEvent, crossed?: readonly number[]): void
   emitOff(event: NoteOff): void
   emitBend(event: PitchBend): void
   emitControl(event: ControlChange): void
@@ -106,13 +106,21 @@ export function createVisionEngine(options: VisionEngineOptions): VisionEngine {
         // Keep reactive finger presses separate from the line-crossing predictor.
         // Use filtered X for key selection but measure Y before the One-Euro
         // filter attenuates a short release/repress or adds unequal lag to palm and tip.
+        // Limit filter lag to a fifth of a key during fast sideways movement.
+        // Retain full smoothing for small jitters around a stationary finger.
+        const maxLag = options.experimentalKeys?.pianoMotion
+          ? (baseLayout.lines[0].x1 - baseLayout.lines[0].x0) * 0.2
+          : Infinity
         const playing = tracks.map(({ id, hand }, index) => ({
           id,
           hand: {
             ...hand,
             landmarks: hand.landmarks.map((p, i) => ({
               ...p,
-              x: smoothed.hands[index].landmarks[i].x,
+              x: Math.max(
+                p.x - maxLag,
+                Math.min(p.x + maxLag, smoothed.hands[index].landmarks[i].x),
+              ),
             })),
           },
         }))

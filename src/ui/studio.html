@@ -1,0 +1,435 @@
+<header>
+  <div class="brand">
+    <svg viewBox="0 0 36 32" aria-hidden="true">
+      <path d="M2 21 9 10m0 17L22 5m-5 22 9-15m-1 14 5-8" /></svg
+    >Airchestra
+  </div>
+  <button
+    id="projects"
+    title="Projects (P)"
+    aria-label="Projects"
+    aria-keyshortcuts="P Control+S Meta+S"
+  >
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        d="M3 7V5a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Zm0 3h18"
+      ></path>
+    </svg>
+    <span id="project-title">Untitled session</span
+    ><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"></path></svg>
+  </button>
+  <div class="space"></div>
+  <div id="wav" role="group" aria-label="WAV export" hidden="">
+    <button id="save-wav" aria-keyshortcuts="S" title="Download the recorded layers as WAV (S)">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"></path>
+      </svg>
+      <span>Save WAV</span>
+    </button>
+    <select
+      id="cycles"
+      aria-label="Repetitions in the WAV file"
+      title="How many times to repeat the loop in the file"
+    >
+      <option value="1">1×</option>
+      <option value="2">2×</option>
+      <option value="4">4×</option>
+      <option value="8">8×</option>
+    </select>
+  </div>
+  <button id="guide" aria-label="Playing guide and shortcuts" title="Playing guide (?)">
+    <svg aria-hidden="true" viewBox="0 0 24 24">
+      <path d="M22 12a10 10 0 1 0-20 0 10 10 0 1 0 20 0ZM9 9a3 3 0 1 1 5 2q-2 1-2 3m0 3v.2" />
+    </svg>
+  </button>
+  <button id="theme" title="Switch theme" aria-label="Light theme" aria-pressed="false">
+    <svg aria-hidden="true" viewBox="0 0 24 24">
+      <path
+        d="M17 12a5 5 0 1 0-10 0 5 5 0 1 0 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"
+      />
+    </svg>
+  </button>
+  <button id="full" title="Full screen (F)" aria-label="Full screen">
+    <svg viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5"></path></svg></button
+  ><button id="exit" title="Leave stage" aria-label="Leave stage" hidden="">
+    <svg aria-hidden="true" viewBox="0 0 24 24">
+      <path d="M10 5H4v14h6m-1-7h12m-5-5 5 5-5 5"></path>
+    </svg>
+  </button>
+</header>
+<aside class="rack">
+  <h2>Instruments</h2>
+  <nav aria-label="Instruments">
+    <button data-voice="stage" aria-pressed="true" aria-keyshortcuts="1" title="Air Stage (1)">
+      <svg aria-hidden="true" viewBox="0 0 24 24">
+        <path d="M3 16 10 5l4 14 7-11M3 16l18-8M3 16l11 3" /></svg
+      ><span>Air Stage</span><kbd>1</kbd></button
+    ><button data-voice="keys" aria-pressed="false" aria-keyshortcuts="2" title="Piano (2)">
+      <svg aria-hidden="true" viewBox="0 0 24 24">
+        <path d="M2 5h20v14H2ZM6 5v8m2-8v8m5-8v8m2-8v8M7 13v6m7-6v6" /></svg
+      ><span>Piano</span><kbd>2</kbd></button
+    ><button data-voice="guitar" aria-pressed="false" aria-keyshortcuts="3" title="Guitar (3)">
+      <svg aria-hidden="true" viewBox="0 0 24 24">
+        <path
+          d="M12 8l6-6 4 2-2 3-2 1-4 4c2 4-2 5-3 7-1 4-7 3-9-1s1-6 4-7c1-3 3-4 6-3ZM11 13a2 2 0 1 1-4 0 2 2 0 0 1 4 0Zm0-1 8-8M5 16l2 2"
+        /></svg
+      ><span>Guitar</span><kbd>3</kbd></button
+    ><button data-voice="tabla" aria-pressed="false" aria-keyshortcuts="4" title="Tabla (4)">
+      <svg aria-hidden="true" viewBox="0 0 24 24">
+        <path
+          d="M2 10c0-3 10-3 10 0S2 13 2 10Zm0 0q-2 11 5 10t5-10m-8 2 1 7m5-7-1 7m4-12c0-3 9-3 9 0s-9 3-9 0Zm0 0 1 11q3 2 7 0l1-11m-6 2 1 10m2-10v10"
+        /></svg
+      ><span>Tabla</span><kbd>4</kbd></button
+    ><button data-voice="drumkit" aria-pressed="false" aria-keyshortcuts="5" title="Drums (5)">
+      <svg aria-hidden="true" viewBox="0 0 24 24">
+        <path
+          d="M8 15a5 5 0 1 0 10 0 5 5 0 1 0-10 0M2 6l8-2M6 5v13l-3 2m3-2 2 2M15 5l7 2m-3-1v12l2 2M9 8h7m-4-1v3"
+        /></svg
+      ><span>Drums</span><kbd>5</kbd></button
+    ><button data-voice="sitar" aria-pressed="false" aria-keyshortcuts="6" title="Sitar (6)">
+      <svg aria-hidden="true" viewBox="0 0 24 24">
+        <path
+          d="M16 5 7 13a4 4 0 1 0 4 4l8-10 2-3-2-2Zm-2-1 5 6m-8-3 5 6M7 17 19 4M4 11a6 6 0 0 0 8 10"
+        /></svg
+      ><span>Sitar</span><kbd>6</kbd></button
+    ><button data-voice="theremin" aria-pressed="false" aria-keyshortcuts="7" title="Theremin (7)">
+      <svg aria-hidden="true" viewBox="0 0 24 24">
+        <path
+          d="M5 15h16v5H5ZM19 15V2M5 17Q-2 13 6 12M8 9c3-5 5 5 8 0M8 5c3-5 5 5 8 0M9 17.5h1m3 0h1"
+        /></svg
+      ><span>Theremin</span><kbd>7</kbd>
+    </button>
+  </nav>
+  <section id="output">
+    <div>
+      <h2>Master</h2>
+      <button id="mute" title="Mute sound (M)" aria-label="Mute sound" aria-pressed="false">
+        <svg viewBox="0 0 24 24">
+          <path d="M3 9v6h4l5 4V5L7 9z"></path>
+          <path class="on" d="M16 9q3 3 0 6m3-9q6 6 0 12"></path>
+          <path class="off" d="m16 9 6 6m0-6-6 6"></path>
+        </svg>
+      </button>
+    </div>
+    <div class="signal"><i></i></div>
+    <div id="db"><span>−60</span><span>−24</span><span>−12</span><span>0 dB</span></div>
+    <input aria-label="Monitor level" type="range" id="volume" min="0" max="100" value="85" />
+  </section>
+</aside>
+<main>
+  <div class="toolbar">
+    <h1>Air Stage</h1>
+    <div id="kit" role="group" aria-label="New drum" hidden="">
+      <select
+        id="sound"
+        aria-label="Drum sound for new circles"
+        title="Sound for new circles"
+      ></select
+      ><button
+        id="add-pad"
+        aria-label="Place a drum (D)"
+        title="Place a drum (D)"
+        aria-keyshortcuts="D"
+      >
+        <svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"></path></svg>
+      </button>
+
+      <button
+        id="undo"
+        title="Remove last instrument (Backspace)"
+        aria-label="Remove last instrument"
+        hidden=""
+      >
+        <svg viewBox="0 0 24 24"><path d="m8 4-5 5 5 5M3 9h12a5 5 0 0 1 0 10h-4"></path></svg>
+      </button>
+    </div>
+    <button id="fit" hidden>Fit to hands</button>
+    <span id="sample" role="status"></span><button id="retry" hidden>Retry</button>
+    <div class="space"></div>
+    <button
+      id="focus"
+      aria-keyshortcuts="V"
+      title="Focus on instrument (V)"
+      aria-label="Focus on instrument"
+      aria-pressed="false"
+    >
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h16v16H4ZM9 4v16m0-5h11" /></svg
+      ><span>Focus</span>
+    </button>
+    <div id="inputs" role="group" aria-label="Performance input">
+      <button id="pointer">
+        <svg viewBox="0 0 24 24"><path d="m4 3 16 7-7 3-3 7z"></path></svg
+        ><span>Mouse</span></button
+      ><button id="camera">
+        <svg viewBox="0 0 24 24">
+          <rect x="2" y="6" rx="3" width="13" height="12"></rect>
+          <path d="m15 10 6-3v10l-6-3z"></path></svg
+        ><span>Camera</span>
+      </button>
+    </div>
+  </div>
+  <div id="room">
+    <div class="corners"></div>
+    <div id="surface">
+      <video playsinline="" muted="" hidden=""></video>
+      <canvas
+        aria-label="Cross a string to pluck it. Strike a drum with a downward motion."
+      ></canvas>
+    </div>
+    <div id="readout">
+      <div id="foot" hidden="">
+        <span id="indicator"></span>
+        <span id="count"></span>
+      </div>
+      <span id="fps"></span>
+    </div>
+    <div id="count-in" hidden="" aria-live="polite"></div>
+    <div id="beat-lights" hidden="" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+    <div id="resume-strip">
+      <div id="resume" hidden="">
+        <span id="resume-name"></span>
+        <button id="fresh">Start fresh</button>
+      </div>
+    </div>
+    <div id="status">
+      <div id="hint" aria-live="polite" role="status" hidden=""></div>
+      <span id="privacy">Camera stays on this device. No microphone needed.</span>
+    </div>
+  </div>
+  <div class="lesson">
+    <svg aria-hidden="true" viewBox="0 0 24 24">
+      <path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20ZM12 11v6m0-10v.5" /></svg
+    ><span id="how"></span>
+  </div>
+</main>
+<footer>
+  <div id="counter">
+    <h2>Loop deck</h2>
+    <output id="time">00:00.0</output>
+  </div>
+  <section id="deck">
+    <div class="controls">
+      <button id="ready">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 4v16l14-8Z" /></svg>Play with mouse
+      </button>
+      <div id="loop" role="group" aria-label="Live loop" hidden="">
+        <button
+          id="rhythm-open"
+          title="Rhythm (R)"
+          aria-label="Rhythm"
+          aria-expanded="false"
+          aria-controls="rhythm"
+          aria-keyshortcuts="R"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 20 10 3h4l6 17ZM6 16h12M12 16l7-12M15 7l4 2"></path>
+          </svg>
+          <span>Rhythm</span>
+        </button>
+        <button id="record" aria-keyshortcuts="L">
+          <i aria-hidden="true"></i><span id="loop-action">Record loop</span><kbd>L</kbd>
+        </button>
+        <select
+          id="length"
+          title="Maximum recording length"
+          aria-label="Maximum recording length"
+        ></select>
+
+        <span id="take" hidden=""></span>
+      </div>
+      <button id="loop-play" aria-keyshortcuts="Space" hidden="">
+        <svg viewBox="0 0 24 24">
+          <path class="pause" d="M9 6v12m6-12v12" stroke-width="3"></path>
+          <path class="resume" d="M7 5v14l12-7z" fill="currentColor"></path>
+        </svg></button
+      ><button id="loop-undo" aria-keyshortcuts="Z" hidden="">
+        <svg viewBox="0 0 24 24">
+          <path d="m4 9 8-4 8 4-8 4zM4 13l8 4 3-1.5M4 17l8 4 3-1.5m2-7 5 5m-5 0 5-5"></path>
+        </svg>
+      </button>
+      <div class="space"></div>
+      <button
+        id="mix"
+        aria-label="Mixer"
+        title="Mixer (X)"
+        aria-keyshortcuts="X"
+        aria-expanded="false"
+        aria-controls="mixer"
+        hidden=""
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M5 3v3m0 5v10m7-18v10m0 5v3m7-18v5m0 5v8"></path>
+          <rect x="3" y="6" width="4" height="5" rx="1.5"></rect>
+          <rect x="10" y="13" width="4" height="5" rx="1.5"></rect>
+          <rect x="17" y="8" width="4" height="5" rx="1.5"></rect>
+        </svg>
+        <span>Mixer</span>
+      </button>
+    </div>
+    <div id="timeline">
+      <div id="scale"></div>
+      <div id="tape-area">
+        <div id="empty">Record a loop to start layering</div>
+        <canvas id="meter" aria-hidden="true" width="1600" height="140" hidden=""></canvas>
+        <div id="lanes"></div>
+        <i id="cursor"></i>
+      </div>
+    </div>
+  </section>
+</footer>
+<dialog id="shelf" aria-labelledby="project-heading">
+  <div class="shelf-title">
+    <h2 id="project-heading">Projects</h2>
+    <button id="close-projects" aria-label="Close projects" autofocus="">
+      <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"></path></svg>
+    </button>
+  </div>
+  <p id="project-summary" role="status"></p>
+  <form id="project-save">
+    <label for="project-name">Project name</label>
+    <input id="project-name" autocomplete="off" maxlength="64" required="" />
+    <div class="shelf-actions">
+      <button id="save-project">Save project</button><button id="save-copy">Save a copy</button>
+    </div>
+  </form>
+  <h3>On this browser</h3>
+  <div id="project-list"></div>
+  <p class="shelf-note">
+    Only instrument settings and recorded layers are saved. Clearing site data removes projects.
+  </p>
+</dialog>
+<aside id="rhythm" hidden="" aria-labelledby="rhythm-title">
+  <div class="mix-head">
+    <h2 id="rhythm-title">Rhythm</h2>
+    <button id="close-rhythm" title="Close rhythm (Esc)" aria-label="Close rhythm">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"></path></svg>
+    </button>
+  </div>
+  <div class="rhythm-modes" role="group" aria-label="Loop timing">
+    <button id="free" aria-pressed="true">Free</button>
+    <button id="sync" aria-pressed="false">Sync</button>
+  </div>
+  <div id="timing" hidden="">
+    <div class="tempo-row">
+      <label for="bpm">Tempo</label>
+      <div>
+        <button id="slower" aria-label="Lower tempo">−</button>
+        <input type="number" id="bpm" step="1" inputmode="numeric" aria-label="Tempo in BPM" />
+        <span>BPM</span>
+        <button id="faster" aria-label="Raise tempo">+</button>
+      </div>
+    </div>
+    <input id="tempo-slider" type="range" step="1" aria-label="Tempo slider" />
+    <div class="tempo-row">
+      <label for="bars">Loop</label>
+      <select id="bars"></select>
+      <button id="click" aria-pressed="true">Metronome</button>
+    </div>
+    <div class="tempo-row">
+      <label for="strength">Snap to 1/16</label><output for="strength" id="snap-output">Off</output>
+    </div>
+    <input
+      id="strength"
+      min="0"
+      max="100"
+      step="1"
+      value="0"
+      type="range"
+      aria-label="Snap strength"
+    />
+  </div>
+  <p id="rhythm-help"></p>
+</aside>
+<aside id="mixer" aria-labelledby="mixer-title" hidden="">
+  <div class="mix-head">
+    <h2 id="mixer-title">Mixer</h2>
+    <span id="mix-status" role="status"></span>
+    <button id="close-mix" aria-label="Close mixer" title="Close mixer (Esc)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg>
+    </button>
+  </div>
+  <div id="channels"></div>
+  <template id="channel">
+    <div class="channel" role="group">
+      <div class="mix-info">
+        <span class="track-number"></span>
+        <input
+          class="track-name"
+          type="text"
+          autocomplete="off"
+          spellcheck="false"
+          title="Rename layer"
+        />
+        <div class="level" aria-hidden="true"><i></i></div>
+        <button class="remove">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 6h16m-11 0V3h6v3M6 6l1 14h10l1-14m-8 4v6m4-6v6"></path>
+          </svg>
+        </button>
+      </div>
+      <div class="faders">
+        <input type="range" min="0" max="100" step="1" />
+        <span class="percent"></span>
+        <button class="silence">Mute</button>
+        <button class="solo">Solo</button>
+      </div>
+    </div>
+  </template>
+</aside>
+<div id="project-warning" role="status" hidden=""></div>
+<div id="loop-error" role="status" hidden="">Looping unavailable. You can still play live.</div>
+<dialog id="help" aria-labelledby="help-title">
+  <div class="shelf-title">
+    <h2 id="help-title">Playing guide</h2>
+    <form method="dialog">
+      <button aria-label="Close guide">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19" /></svg>
+      </button>
+    </form>
+  </div>
+  <p>
+    Choose Mouse to play immediately or Camera for hand tracking. Your camera stays on this device.
+    The studio does not request a microphone.
+  </p>
+  <p>
+    In Air Stage, pinch with both hands and spread them to stretch a string. Release and flick
+    across it. Pinch with one hand to trace a drum, or use + to place it. On a mouse, drag to draw
+    and pull the ends to tune.
+  </p>
+  <p>
+    Record your first layer, choose a different instrument and add another. Open Rhythm before
+    recording to set a tempo. Projects and audio layers stay in this browser. Save a WAV to keep a
+    copy of your mix.
+  </p>
+  <dl>
+    <dt>Switch instrument</dt>
+    <dd>1 – 7</dd>
+    <dt>Play notes / pads</dt>
+    <dd>Q W E R T Y U I O P [ ]</dd>
+    <dt>Upper piano keys</dt>
+    <dd>A S D</dd>
+    <dt>Add a drum / undo drawing</dt>
+    <dd>D / Backspace</dd>
+    <dt>Record / play or pause</dt>
+    <dd>L / Space</dd>
+    <dt>Undo a layer / mixer</dt>
+    <dd>Z / X</dd>
+    <dt>Focus on instrument</dt>
+    <dd>V</dd>
+    <dt>Rhythm / mute / fullscreen</dt>
+    <dd>R / M / F</dd>
+    <dt>Projects / export mix</dt>
+    <dd>Ctrl S / S</dd>
+  </dl>
+  <p>
+    Looking for the experimental piano postures, physical stick tracking or calibration tests?
+    <a href="/src/vision/lab/index.html?cpu=1" target="_blank" rel="noopener"
+      >Open the instrument lab</a
+    >
+    in another tab. Stop the studio camera first.
+  </p>
+  <p>When a note uses a shortcut key, use the on-screen control for that shortcut.</p>
+  <p>
+    <a href="/samples/LICENSES.md" target="_blank" rel="noopener">Sample credits and licences</a>
+  </p>
+</dialog>

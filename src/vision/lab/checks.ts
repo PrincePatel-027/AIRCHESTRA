@@ -118,10 +118,10 @@ export function createLabChecks() {
   }
 
   return {
-    select(selected: PlayableInstrumentId) {
+    select(selected: PlayableInstrumentId, firstChord = '1') {
       instrument = selected
       active = false
-      guitarChord = '1'
+      guitarChord = firstChord
       guitarChordDegree = 0
       guitarStrumDirection = undefined
       guitarGroup = []

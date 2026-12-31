@@ -8,7 +8,10 @@ import { createHandIdentityTracker, type TrackedHand } from './hands'
 type TimeSource = HandFrame['timeSource']
 
 export interface VisionLandmarker {
-  detectForVideo(video: HTMLVideoElement, timestamp: number): HandLandmarkerResult
+  detectForVideo(
+    video: HTMLVideoElement,
+    timestamp: number,
+  ): HandLandmarkerResult | Promise<HandLandmarkerResult>
   close(): void
 }
 
@@ -18,8 +21,11 @@ export interface VisionTrackerOptions {
   landmarker: VisionLandmarker
   emitHandFrame(frame: HandFrame, tracks: TrackedHand[]): void
   emitVisionStats(stats: VisionStats): void
+  onDetectionError?(error: unknown): void
   onRecordedFrame?(frame: HandFrame, metadata: VideoFrameCallbackMetadata): void
   now?: () => number
+  yieldAfterDetection?: boolean
+  continuousGapMs?: number
   predict?: boolean
 }
 
@@ -54,7 +60,9 @@ export function startVisionTracker(options: VisionTrackerOptions): () => void {
   let skippedFrames = 0
   let processedFrames = 0
   let totalTrackingMs = 0
-  const handIdentities = createHandIdentityTracker()
+  const handIdentities = createHandIdentityTracker(options.continuousGapMs)
+  let busy = false
+  let resumeAfter = 0
 
   const emitStatsIfReady = (callbackNow: number) => {
     if (timeSource === null) return
@@ -75,10 +83,14 @@ export function startVisionTracker(options: VisionTrackerOptions): () => void {
     totalTrackingMs = 0
   }
 
-  const onFrame: VideoFrameRequestCallback = (callbackNow, metadata) => {
+  const onFrame: VideoFrameRequestCallback = async (callbackNow, metadata) => {
     if (stopped) return
     callbackId = options.video.requestVideoFrameCallback(onFrame)
     callbackFrames += 1
+    if (busy || (options.yieldAfterDetection && now() < resumeAfter)) {
+      skippedFrames++
+      return
+    }
 
     timeSource ??= metadata.captureTime !== undefined ? 'captureTime' : 'presentationTime'
     const rawTimestamp =
@@ -98,8 +110,27 @@ export function startVisionTracker(options: VisionTrackerOptions): () => void {
     lastTimestampMs = timestampMs
 
     const trackingStartedAt = now()
-    const result = options.landmarker.detectForVideo(options.video, timestampMs)
-    totalTrackingMs += now() - trackingStartedAt
+    let result: HandLandmarkerResult
+    try {
+      const detection = options.landmarker.detectForVideo(options.video, timestampMs)
+      if (detection instanceof Promise) {
+        busy = true
+        result = await detection
+        if (stopped) return
+      } else result = detection
+    } catch (error) {
+      if (stopped) return
+      if (!options.onDetectionError) throw error
+      options.onDetectionError(error)
+      return
+    } finally {
+      busy = false
+    }
+    const finished = now()
+    const duration = finished - trackingStartedAt
+    // Allow the main thread to paint and handle input after slow synchronous CPU inference.
+    if (options.yieldAfterDetection && duration > 25) resumeAfter = finished + 6
+    totalTrackingMs += duration
     processedFrames += 1
 
     const time = perfToAudio(options.ctx, timestampMs)

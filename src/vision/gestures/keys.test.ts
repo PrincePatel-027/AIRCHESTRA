@@ -3,7 +3,8 @@ import { bus } from '../../contracts/bus'
 import type { HandFrame, NoteEvent, NoteOff } from '../../contracts/types'
 import { createVisionEngine } from '../engine'
 import { resolveInstrumentLayout } from '../layouts'
-import { TIPS } from './keys'
+import { TIPS, KEY_FRAME_GAP_MS } from './keys'
+import { createHandIdentityTracker } from '../hands'
 
 const layout = resolveInstrumentLayout('keys', 'C', 'major', false)
 const center = (index: number) => (layout.lines[index].x0 + layout.lines[index].x1) / 2
@@ -159,4 +160,67 @@ it('ignores fingertip tremor and never strikes from palm lift alone', () => {
   }
   expect(s.notes).toHaveLength(0)
   s.engine.stop()
+})
+
+it('sustains a folded finger through ten seconds of noisy and slow frames, then releases and repeats', () => {
+  const s = lab()
+  const tracker = createHandIdentityTracker(KEY_FRAME_GAP_MS)
+  const push = (time: number, y: number) => {
+    const hand = pose('Right')
+    hand.landmarks[8].y = y
+    const hands = [hand]
+    s.engine.push({ time, hands, timeSource: 'captureTime', tracks: tracker.update(hands, time) })
+  }
+  push(0, 0.61)
+  push(0.04, 0.65)
+  for (let n = 1; n <= 80; n++) push(0.04 + n * 0.125, n === 22 ? 0.619 : n % 2 ? 0.71 : 0.674)
+  expect(s.notes).toHaveLength(1)
+  expect(s.offs).toEqual([])
+  push(10.09, 0.61)
+  expect(s.offs).toEqual([{ id: '1', time: 10.09 }])
+  push(10.13, 0.65)
+  expect(s.notes).toHaveLength(2)
+  push(10.5, 0.65)
+  expect(s.offs).toHaveLength(2)
+  s.engine.stop()
+})
+
+it('does not reuse an old identity after a genuinely missing hand', () => {
+  const tracker = createHandIdentityTracker(KEY_FRAME_GAP_MS)
+  const id = tracker.update([pose('Right')], 0)[0].id
+  tracker.update([], 0.05)
+  expect(tracker.update([pose('Right')], 0.13)[0].id).not.toBe(id)
+})
+
+it('transfers a held lab key after two adjacent center samples through the full filter', () => {
+  const notes: NoteEvent[] = []
+  const offs: NoteOff[] = []
+  const engine = createVisionEngine({
+    experimentalKeys: { pianoMotion: true },
+    predict: false,
+    id: () => String(notes.length + 1),
+    now: () => 1,
+    emitNote: (e) => notes.push(e),
+    emitOff: (e) => offs.push(e),
+    emitCancel: () => {},
+    emitControl: () => {},
+    emitLog: () => {},
+    emitBend: () => {},
+  })
+  bus.emit('instrument:select', { instrument: 'keys' })
+  try {
+    for (let i = 0; i < 4; i++) {
+      const hand = pose('Right', i === 0 ? [] : [8])
+      if (i >= 2) hand.landmarks[8].x = center(10)
+      engine.push({ time: i * 0.033, hands: [hand], timeSource: 'captureTime' })
+      if (i === 2) expect(notes).toHaveLength(1)
+    }
+    expect(notes.map((e) => e.note)).toEqual([
+      layout.lines[9].resolvedNote,
+      layout.lines[10].resolvedNote,
+    ])
+    expect(offs).toEqual([{ id: '1', time: 0.099 }])
+  } finally {
+    engine.stop()
+  }
 })

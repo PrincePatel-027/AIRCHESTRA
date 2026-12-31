@@ -1,0 +1,226 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { InstrumentRack } from '../contracts/api'
+import { bus } from '../contracts/bus'
+import {
+  DEFAULT_BPM,
+  DEFAULT_KEY,
+  DEFAULT_LOOP_BARS,
+  DEFAULT_MIRROR_HANDS,
+  DEFAULT_SCALE,
+  DEFAULT_TIME_SIG,
+  MAX_TRACKS,
+} from '../contracts/constants'
+import type { Project, TransportState } from '../contracts/types'
+import { createStudio } from './index'
+
+// Every Tone entry point a studio module could use to reach a context, a clock or a node.
+// Reading any other export of this mock throws, so a top-level use of one fails the import.
+const tone = vi.hoisted(() => ({
+  getTransport: vi.fn(),
+  getContext: vi.fn(),
+  setContext: vi.fn(),
+  start: vi.fn(),
+  now: vi.fn(),
+  Context: vi.fn(),
+  Gain: vi.fn(),
+  Oscillator: vi.fn(),
+}))
+vi.mock('tone', () => tone)
+
+// Counted after the imports above ran and before any test calls createStudio.
+const toneCallsAtImport = Object.values(tone).reduce((sum, fn) => sum + fn.mock.calls.length, 0)
+
+function makeStudio() {
+  const raw = {
+    currentTime: 3,
+    destination: {},
+    createGain: vi.fn(() => ({ gain: { value: 1 }, connect: vi.fn(), disconnect: vi.fn() })),
+    createOscillator: vi.fn(() => ({
+      frequency: { value: 0 },
+      connect: vi.fn(),
+      start: vi.fn(),
+      stop: vi.fn(),
+    })),
+  }
+  const ctx = raw as unknown as AudioContext
+  const clock = {
+    context: { rawContext: ctx },
+    start: vi.fn(),
+    stop: vi.fn(),
+    scheduleRepeat: vi.fn(() => 1),
+    clear: vi.fn(),
+  }
+  tone.getTransport.mockReturnValue(clock)
+  // The shape of the L0 rack stub in src/sound/index.ts; L3 cannot import src/sound/.
+  const rack = {
+    context: ctx,
+    output: ctx.destination,
+    load: vi.fn(async () => undefined),
+    noteOn: vi.fn(),
+    noteOff: vi.fn(),
+    cancel: vi.fn(),
+    bend: vi.fn(),
+    control: vi.fn(),
+    playAudio: vi.fn(),
+    dispose: vi.fn(),
+  } satisfies InstrumentRack
+  const createInstruments = vi.fn(async () => rack)
+  const studio = createStudio(ctx, { rack, createInstruments })
+  return { raw, ctx, clock, rack, createInstruments, studio }
+}
+
+let states: TransportState[] = []
+let projects: Project[] = []
+let unsubscribe: VoidFunction[] = []
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  states = []
+  projects = []
+  unsubscribe = [
+    bus.on('transport:state', (state) => states.push(state)),
+    bus.on('project:changed', (project) => projects.push(project)),
+  ]
+})
+
+afterEach(() => {
+  for (const off of unsubscribe) off()
+})
+
+describe('createStudio', () => {
+  it('builds no Tone node, context or clock when the studio modules are imported', () => {
+    expect(toneCallsAtImport).toBe(0)
+  })
+
+  it('captures the Tone Transport once and never creates or starts a context', () => {
+    const h = makeStudio()
+    h.studio.setMetronome(true)
+    h.studio.play()
+    h.studio.setBpm(90)
+    h.studio.stop()
+
+    expect(tone.getTransport).toHaveBeenCalledTimes(1)
+    for (const fn of [
+      tone.getContext,
+      tone.setContext,
+      tone.start,
+      tone.now,
+      tone.Context,
+      tone.Gain,
+      tone.Oscillator,
+    ]) {
+      expect(fn).not.toHaveBeenCalled()
+    }
+    expect(h.clock.start).toHaveBeenCalledTimes(1)
+    expect(h.clock.stop).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses a Tone Transport that is not on the app context', () => {
+    const h = makeStudio()
+    tone.getTransport.mockReturnValue({ ...h.clock, context: { rawContext: {} } })
+
+    expect(() =>
+      createStudio(h.ctx, { rack: h.rack, createInstruments: h.createInstruments }),
+    ).toThrow('not on the app AudioContext')
+  })
+
+  it('starts with the default transport and an in-memory project', () => {
+    const h = makeStudio()
+
+    expect(h.studio.getTransport()).toEqual({
+      playing: false,
+      recording: false,
+      bpm: DEFAULT_BPM,
+      timeSig: DEFAULT_TIME_SIG,
+      loopBars: DEFAULT_LOOP_BARS,
+      key: DEFAULT_KEY,
+      scale: DEFAULT_SCALE,
+      mirrorHands: DEFAULT_MIRROR_HANDS,
+      loopStart: 3, // ctx.currentTime when the studio was created
+      // CONTRACTS loopDuration; 4 bars x 4 beats x 0.625 s = 10 s with today's defaults.
+      loopDuration:
+        (DEFAULT_LOOP_BARS * DEFAULT_TIME_SIG[0] * (4 / DEFAULT_TIME_SIG[1]) * 60) / DEFAULT_BPM,
+    })
+    expect(h.studio.getProject()).toMatchObject({
+      bpm: DEFAULT_BPM,
+      key: DEFAULT_KEY,
+      scale: DEFAULT_SCALE,
+      timeSig: DEFAULT_TIME_SIG,
+      loopBars: DEFAULT_LOOP_BARS,
+      mirrorHands: DEFAULT_MIRROR_HANDS,
+      tracks: [],
+    })
+    expect(h.studio.getStorageStatus()).toEqual({ state: 'memory' })
+    expect(states).toHaveLength(0)
+    expect(projects).toHaveLength(0)
+  })
+
+  it('routes transport and track calls, emitting each event once', () => {
+    const h = makeStudio()
+
+    h.studio.setMirrorHands(true)
+    expect(states.map((s) => [s.mirrorHands, s.loopStart])).toEqual([[true, 3]])
+    expect(h.studio.getProject().mirrorHands).toBe(true)
+
+    h.studio.setKey('G', 'yaman')
+    h.studio.setTimeSig([3, 4])
+    h.studio.setLoopBars(2)
+    expect(states).toHaveLength(4)
+    expect(h.studio.getTransport()).toEqual(states.at(-1))
+    expect(h.studio.getTransport()).toMatchObject({ key: 'G', scale: 'yaman', loopBars: 2 })
+
+    projects = []
+    const track = h.studio.addTrack('tabla', 'Theka')
+    if (!track) throw new Error('addTrack returned null below MAX_TRACKS')
+    h.studio.armTrack(track.id) // no payload carries the armed track, so nothing is emitted
+    h.studio.setMuted(track.id, true)
+    h.studio.setVolume(track.id, 0.5)
+    h.studio.renameTrack(track.id, 'Bols')
+    expect(projects).toHaveLength(4)
+    expect(h.studio.getProject().tracks).toMatchObject([
+      { id: track.id, instrument: 'tabla', name: 'Bols', muted: true, volume: 0.5 },
+    ])
+
+    h.studio.removeTrack(track.id)
+    expect(h.studio.getProject().tracks).toEqual([])
+    expect(projects).toHaveLength(5)
+    expect(projects.at(-1)).toBe(h.studio.getProject())
+    expect(states).toHaveLength(4) // track calls never emit transport:state
+
+    for (let i = 0; i < MAX_TRACKS; i++) expect(h.studio.addTrack('keys')).not.toBeNull()
+    expect(h.studio.addTrack('keys')).toBeNull()
+  })
+
+  it('keeps the L0 stubs for TASKS L3.3-L3.8 and does not touch the rack', async () => {
+    const h = makeStudio()
+    const track = h.studio.addTrack('keys')
+    if (!track) throw new Error('addTrack returned null below MAX_TRACKS')
+    states = []
+    projects = []
+    const clip = { audio: new Blob([], { type: 'audio/wav' }), offset: 0, duration: 1 }
+
+    h.studio.setRecording(true)
+    h.studio.undoLastTake(track.id)
+    h.studio.quantize(track.id, 1)
+    h.studio.addNotes(track.id, [{ id: 'n1', note: 60, velocity: 1, offset: 0, recordedOffset: 0 }])
+    h.studio.setClip(track.id, clip, clip)
+    h.studio.newProject('Second')
+    h.studio.setExportCanvas({} as HTMLCanvasElement)
+    await expect(h.studio.loadProject('p')).resolves.toBeUndefined()
+    await expect(h.studio.listProjects()).resolves.toEqual([])
+    await expect(h.studio.deleteProject('p')).resolves.toBeUndefined()
+    const wav = await h.studio.exportAudio(1)
+    const webm = await h.studio.exportVideo(1)
+
+    expect([wav.type, wav.size, webm.type, webm.size]).toEqual(['audio/wav', 0, 'video/webm', 0])
+    expect(states).toHaveLength(0)
+    expect(projects).toHaveLength(0)
+    expect(h.studio.getTransport()).toMatchObject({ playing: false, recording: false })
+    expect(h.studio.getProject().tracks).toMatchObject([{ id: track.id, notes: [] }])
+    expect(h.createInstruments).not.toHaveBeenCalled()
+    for (const fn of Object.values(h.rack)) {
+      if (typeof fn === 'function') expect(fn).not.toHaveBeenCalled()
+    }
+  })
+})
