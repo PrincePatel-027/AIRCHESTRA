@@ -160,6 +160,30 @@ describe('the voice table reaches the voice nodes', () => {
     expect(v.gain.gain.linearRampToValueAtTime).not.toHaveBeenCalled()
   })
 
+  it('33 notes: the rack keeps 32 voices and fades the oldest over GHOST_FADE_MS (TECH_SPEC 12.6 MAX_VOICES)', async () => {
+    const { ctx, rack } = await liveRack()
+    await rack.load(['keys'])
+    const base = ctx.nodes.length
+    for (let i = 0; i < 32; i++) rack.noteOn(note({ id: `n${i}`, time: 1 + i * 0.01 }))
+    ctx.currentTime = 2
+    expect(voiceNodes(ctx, base).every((v) => v.source.stop.mock.calls.length === 0)).toBe(true)
+
+    rack.noteOn(note({ id: 'n32', time: 2 }))
+    const voices = voiceNodes(ctx, base)
+    expect(voices).toHaveLength(33)
+    const [oldest, ...rest] = voices
+    expect(oldest.gain.gain.setValueAtTime).toHaveBeenCalledWith(oldest.gain.gain.value, 2)
+    expect(oldest.gain.gain.linearRampToValueAtTime).toHaveBeenCalledWith(0, 2 + FADE_S)
+    expect(oldest.source.stop).toHaveBeenCalledWith(2 + FADE_S)
+    expect(rest.every((v) => v.source.stop.mock.calls.length === 0)).toBe(true)
+
+    // The stolen note has left the table: its cancel is a no-op; the 32 kept voices still answer theirs.
+    rack.cancel({ id: 'n0', time: 3 })
+    expect(oldest.source.stop).toHaveBeenCalledTimes(1)
+    rack.cancel({ id: 'n1', time: 3 })
+    expect(rest[0].source.stop).toHaveBeenCalledWith(3 + FADE_S)
+  })
+
   it('noteOff fades the voice over RELEASE_MS of its instrument', async () => {
     const { ctx, rack } = await liveRack()
     await rack.load(['keys'])
