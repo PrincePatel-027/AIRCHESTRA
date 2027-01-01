@@ -42,6 +42,13 @@ it('keeps the next slot free after a late pitch', () => {
   expect(t.result()).toEqual({ pitch: 3, timing: 2, total: 3, extras: 0 })
 })
 
+it.each([0.02, 0.2, 0.45])('grades the next note pressed %s beat late as a wrong key', (lag) => {
+  const t = attempt([60, 64, 62], 10, 60)
+  expect(t.press(64, 10 + lag)).toBe('Wrong key')
+  expect(t.press(64, 11)).toBe('On beat')
+  expect(t.result()).toMatchObject({ pitch: 1, extras: 0 })
+})
+
 it('does not spend a repeated target on a rapid duplicate', () => {
   const run = attempt([60, 60], 1, 60)
   expect(run.press(60, 1)).toBe('On beat')
