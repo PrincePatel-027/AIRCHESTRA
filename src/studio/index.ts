@@ -10,6 +10,7 @@ import {
 } from '../contracts/constants'
 import type { CreateInstruments, InstrumentRack, Studio } from '../contracts/api'
 import type { Project, StorageStatus } from '../contracts/types'
+import { quantizeNotes } from './quantize'
 import { createRecorder } from './recorder'
 import { createTracks } from './tracks'
 import { createTransport, type TransportClock } from './transport'
@@ -83,7 +84,11 @@ export function createStudio(
         notes: track.notes.filter((note) => !removed.has(note.id)),
       }))
     },
-    quantize() {},
+    quantize(trackId, strength) {
+      tracks.get(trackId)
+      const { bpm, loopDuration } = transport.getState()
+      tracks.edit(trackId, (track) => quantizeNotes(track, strength, bpm, loopDuration))
+    },
     addNotes(trackId, notes) {
       const track = tracks.get(trackId)
       if (track.instrument === 'vocal')

@@ -281,6 +281,32 @@ describe('createStudio', () => {
     expect(h.studio.getProject().tracks[0]?.notes).toEqual([])
   })
 
+  it('quantizes from the recorded offset at the current bpm and emits once', () => {
+    const h = makeStudio()
+    const track = h.studio.addTrack('keys')
+    if (!track) throw new Error('addTrack returned null below MAX_TRACKS')
+    // 96 bpm: a sixteenth is 60 / 96 / 4 = 0.15625 s. 0.3125 / 0.15625 = 2 is on the grid; 0.25 is
+    // 1.6 sixteenths, so it rounds to 2 and snaps to 0.3125 (0.0625 later).
+    h.studio.addNotes(track.id, [
+      { id: 'a', note: 60, velocity: 1, offset: 0.25, recordedOffset: 0.25 },
+      { id: 'b', note: 62, velocity: 1, offset: 0.3125, recordedOffset: 0.3125 },
+    ])
+    projects = []
+
+    h.studio.quantize(track.id, 0.5)
+
+    const half = h.studio.getProject().tracks[0]
+    expect(projects).toHaveLength(1)
+    expect(half?.quantize).toBe(0.5)
+    expect(half?.notes.map((n) => n.offset)).toEqual([0.28125, 0.3125]) // 0.25 + 0.5 x 0.0625
+    h.studio.quantize(track.id, 0)
+    expect(h.studio.getProject().tracks[0]?.notes.map((n) => n.offset)).toEqual([0.25, 0.3125])
+    expect(h.studio.getProject().tracks[0]?.quantize).toBe(0)
+    expect(() => h.studio.quantize(track.id, 2)).toThrow(RangeError)
+    expect(() => h.studio.quantize('missing', 1)).toThrow('no track with id missing')
+    expect(projects).toHaveLength(2)
+  })
+
   it('keeps the L0 stubs for TASKS L3.6-L3.8 and does not touch the rack', async () => {
     const h = makeStudio()
     const track = h.studio.addTrack('keys')
@@ -289,7 +315,6 @@ describe('createStudio', () => {
     projects = []
     const clip = { audio: new Blob([], { type: 'audio/wav' }), offset: 0, duration: 1 }
 
-    h.studio.quantize(track.id, 1)
     h.studio.setClip(track.id, clip, clip)
     h.studio.newProject('Second')
     h.studio.setExportCanvas({} as HTMLCanvasElement)
