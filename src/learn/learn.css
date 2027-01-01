@@ -475,3 +475,31 @@ footer {
     font-size: 15px;
   }
 }
+
+@media (min-width: 800px) and (max-height: 570px) {
+  .meta {
+    margin-top: 4px;
+  }
+  nav button {
+    min-height: 32px;
+  }
+  .guide {
+    margin: 0 0 4px;
+  }
+  h1 {
+    font-size: 30px;
+  }
+  .camera-tools {
+    margin-bottom: 4px;
+  }
+  .panel,
+  #stage:not([hidden]) ~ .instrument .panel {
+    height: 60px;
+  }
+  #keys {
+    height: 24vh;
+  }
+  footer {
+    margin-top: 10px;
+  }
+}

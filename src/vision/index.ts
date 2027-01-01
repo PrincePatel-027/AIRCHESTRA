@@ -1,3 +1,4 @@
+export { expired as handTrackExpired } from './hands'
 import { createHandLandmarker } from './landmarker'
 export { createHandLandmarker } from './landmarker'
 import { DEFAULT_KEY, DEFAULT_SCALE, ENABLED_INSTRUMENTS } from '../contracts/constants'

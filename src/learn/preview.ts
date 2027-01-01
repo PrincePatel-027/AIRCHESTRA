@@ -55,7 +55,7 @@ let view: ReturnType<typeof camera> | undefined
 let input: ReturnType<typeof connectPractice>
 function grade(midi: number) {
   if (lesson.state().completed) return
-  input.reset()
+  input?.reset()
   void hear(midi)
   if (lesson.press(midi).completed) passed.add(index)
   render()
@@ -99,7 +99,7 @@ for (let midi = 60; midi <= 72; midi++) {
   keys.append(key)
 }
 function choose(i: number) {
-  input.reset()
+  input?.reset()
   silence()
   index = i
   lesson = practice(lessons[i])
