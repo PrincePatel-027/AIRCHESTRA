@@ -17,7 +17,7 @@ export function offerKeysLab(root: HTMLElement) {
   root.before(entry)
 }
 
-export function attachPreview(video: HTMLVideoElement) {
+export function attachPreview(video: HTMLVideoElement, hands = 2) {
   if (!video.matches('#app > video[data-camera-preview]')) return
   const stage = document.createElement('div')
   stage.style.cssText =
@@ -30,18 +30,26 @@ export function attachPreview(video: HTMLVideoElement) {
   canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none'
   canvas.setAttribute('aria-label', 'Hand skeletons and fingertips')
   const status = document.createElement('span')
-  status.style.cssText =
-    'position:absolute;top:8px;left:8px;background:#091e19da;color:white;padding:5px 10px;border-radius:8px;font:14px/1.5 system-ui'
   status.textContent = 'Loading hand tracking…'
   const previousStyle = video.style.cssText
   video.style.cssText += ';display:block;max-width:100%;height:auto;transform:scaleX(-1)'
   video.before(stage)
-  stage.append(video, canvas, status)
+  const rate = document.createElement('span')
+  rate.style.cssText = 'color:#b8f0db;font:11px/1.5 system-ui;white-space:nowrap'
+  const badge = document.createElement('div')
+  badge.style.cssText =
+    'position:absolute;top:6px;left:6px;display:grid;background:#091e19da;color:white;padding:4px 8px;border-radius:8px;font:13px/1.4 system-ui;pointer-events:none'
+  badge.append(status, rate)
+  stage.append(video, canvas, badge)
   return {
+    performance(camera: number, tracking: number, backend: string) {
+      rate.textContent =
+        'Camera ' + Math.round(camera) + ' · Tracking ' + Math.round(tracking) + ' fps · ' + backend
+    },
     draw(tracks: TrackedHand[]) {
       drawHands(g, tracks)
       const label = tracks.length
-        ? 'Hands tracked · ' + tracks.length + ' / 2'
+        ? 'Hands tracked · ' + tracks.length + ' / ' + hands
         : 'Show your palm to the camera'
       if (status.textContent !== label) status.textContent = label
     },

@@ -1,5 +1,5 @@
 export { expired as handTrackExpired } from './hands'
-import { createHandLandmarker } from './landmarker'
+import { createLiveLandmarker } from './live'
 export { createHandLandmarker } from './landmarker'
 import { DEFAULT_KEY, DEFAULT_SCALE, ENABLED_INSTRUMENTS } from '../contracts/constants'
 import { bus } from '../contracts/bus'
@@ -43,17 +43,16 @@ export function startVision(
   ctx: AudioContext,
   lessonLines?: readonly Line[],
 ): () => void {
+  const params = new URLSearchParams(window.location.search)
+  const hands = lessonLines && params.get('hands') === '1' ? 1 : 2
   const preview =
-    import.meta.env.DEV && !new URLSearchParams(window.location.search).has('bench')
-      ? attachPreview(video)
-      : undefined
+    import.meta.env.DEV && !params.has('bench') ? attachPreview(video, hands) : undefined
   if (!video.requestVideoFrameCallback || !video.cancelVideoFrameCallback) {
     console.error('Video frame callbacks are unavailable; hand tracking is disabled')
     preview?.fail('Tracking requires a desktop browser with video frame callbacks.')
     return () => preview?.stop()
   }
 
-  const params = new URLSearchParams(window.location.search)
   const polyKeys = !lessonLines && import.meta.env.DEV && params.get('polykeys') === '1'
   const predict = !polyKeys && params.get('predict') !== '0'
   let nextNoteId = 1
@@ -102,7 +101,11 @@ export function startVision(
 
   let stopped = false
   let stopTracker: (() => void) | undefined
-  void createHandLandmarker()
+  const fail = (error: unknown) => {
+    if (!stopped) preview?.fail('Hand model failed to load. Restart npm run dev and reload.')
+    console.error('Hand tracking could not load', error)
+  }
+  void createLiveLandmarker(fail, hands)
     .then((landmarker) => {
       if (stopped) {
         landmarker.close()
@@ -113,22 +116,27 @@ export function startVision(
         ctx,
         landmarker,
         predict,
+        onTrackingGap() {
+          engine.reset()
+          preview?.draw([])
+          preview?.fail('Waiting for fresh frames…')
+        },
         emitHandFrame: (frame, tracks) => {
           if (document.hidden || track?.muted || track?.readyState === 'ended') return
           preview?.draw(tracks)
           bus.emit('hand:frame', frame)
           engine.push({ ...frame, tracks })
         },
-        emitVisionStats: (stats) => bus.emit('vision:stats', stats),
+        emitVisionStats: (stats, detail) => {
+          preview?.performance(detail.cameraFps, stats.fps, detail.backend)
+          bus.emit('vision:stats', stats)
+        },
         onRecordedFrame: recorder
           ? (frame, metadata) => recorder.addFrame(frame, metadata)
           : undefined,
       })
     })
-    .catch((error) => {
-      if (!stopped) preview?.fail('Hand model failed to load. Restart npm run dev and reload.')
-      console.error('Hand tracking could not load', error)
-    })
+    .catch(fail)
 
   return () => {
     if (stopped) return
