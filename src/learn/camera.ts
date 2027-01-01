@@ -9,6 +9,7 @@ export function camera(
   context: () => AudioContext,
   pause: () => void,
   reconnect: () => void,
+  render: () => void,
 ) {
   const button = document.querySelector<HTMLButtonElement>('#camera')!
   const status = document.querySelector<HTMLElement>('#tracking')!
@@ -37,6 +38,7 @@ export function camera(
     stream = undefined
     video.srcObject = null
     stage.hidden = true
+    render()
     button.textContent = 'Play by hand'
     button.disabled = false
     status.textContent = 'No mic · MediaPipe may send diagnostics'
@@ -44,7 +46,7 @@ export function camera(
   function tracking(visible: boolean) {
     if (stream)
       status.textContent = visible
-        ? 'Move your index finger down through the gold key.'
+        ? 'Start above the gold key. Lift back up after each flick.'
         : 'Show your hand or use the screen keys.'
   }
   button.onclick = async () => {
@@ -84,6 +86,7 @@ export function camera(
       if (token !== request) return
       reconnect()
       stage.hidden = false
+      render()
       stopVision = start(video, ctx)
       tracking(false)
       button.disabled = false

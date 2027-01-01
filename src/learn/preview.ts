@@ -52,10 +52,7 @@ function silence() {
 }
 
 let view: ReturnType<typeof camera> | undefined
-function connect() {
-  return connectPractice(grade, (visible) => view?.tracking(visible))
-}
-let input = connect()
+let input: ReturnType<typeof connectPractice>
 function grade(midi: number) {
   if (lesson.state().completed) return
   input.reset()
@@ -64,7 +61,12 @@ function grade(midi: number) {
   render()
   if (lesson.state().completed) next.focus({ preventScroll: true })
 }
-export function enableCamera(start: Parameters<typeof camera>[0]) {
+export function enableCamera(
+  start: Parameters<typeof camera>[0],
+  expired: Parameters<typeof connectPractice>[2],
+) {
+  const connect = () => connectPractice(grade, (visible) => view?.tracking(visible), expired)
+  input = connect()
   // L1's development overlay attaches to the same video host as in the app.
   el('[data-video]').id = 'app'
   view = camera(
@@ -75,6 +77,7 @@ export function enableCamera(start: Parameters<typeof camera>[0]) {
       input.dispose()
       input = connect()
     },
+    render,
   )
   view.mark(lesson.state().target)
 }
@@ -112,6 +115,7 @@ lessons.forEach(({ title }, i) => {
 function render() {
   const exercise = lessons[index]
   const { target, step, completed, hint, wrongKeys } = lesson.state()
+  const live = !el('#stage').hidden
   view?.mark(target)
   const allDone = completed && passed.size === lessons.length
   Array.from(nav.children).forEach((b, i) => {
@@ -127,7 +131,9 @@ function render() {
     : exercise.title
   el('#tip').textContent = completed
     ? `${step} correct ${step === 1 ? 'press' : 'presses'} · ${wrongKeys} ${wrongKeys === 1 ? 'wrong key' : 'wrong keys'}. ${allDone ? 'You can now find middle C and climb a full octave.' : 'Try the next exercise when you’re ready.'}`
-    : exercise.tip
+    : live
+      ? exercise.cameraTip
+      : exercise.tip
   for (const key of keys.querySelectorAll('button')) {
     const active = Number(key.dataset.midi) === target
     key.classList.toggle('target', active)
@@ -142,7 +148,10 @@ function render() {
   el('#cue').textContent = completed ? 'Complete' : `Play · ${step + 1} of ${exercise.notes.length}`
   el('#feedback').textContent = completed
     ? `${passed.size} of ${lessons.length} lessons complete.`
-    : hint || `Tap the marked key, ${noteName(target!)}. Take your time.`
+    : hint ||
+      (live
+        ? `Flick your index finger down quickly through ${noteName(target!)}.`
+        : `Tap the marked key, ${noteName(target!)}. Take your time.`)
   listen.hidden = completed
   next.hidden = !completed
   next.textContent = allDone ? 'Start again ↺' : 'Next lesson →'

@@ -392,3 +392,86 @@ footer {
   border-top: 4px solid white;
   box-shadow: 0 0 0 2px var(--lit);
 }
+
+/* Keep the target, feedback and next action in the same view as the hand. */
+@media (min-width: 800px) {
+  main:has(#stage:not([hidden])) {
+    display: grid;
+    grid-template-columns: 1.1fr 1fr;
+    column-gap: 24px;
+    align-items: center;
+    width: min(1120px, 94vw);
+  }
+  main:has(#stage:not([hidden])) > :not(#stage, .instrument) {
+    grid-column: 1/-1;
+  }
+  #stage {
+    width: clamp(300px, calc((100vh - 360px) * 1.333), 100%);
+    margin: 0 auto;
+  }
+  #stage:not([hidden]) ~ .instrument #keys {
+    height: min(25vh, 210px);
+  }
+  #stage:not([hidden]) ~ .instrument .panel {
+    height: 68px;
+  }
+}
+@media (max-height: 940px), (max-width: 799px) {
+  header {
+    padding: 5px 0;
+  }
+  .meta {
+    margin: 9px 0 0;
+  }
+  .guide {
+    margin: 3px 0 12px;
+    gap: 8px;
+  }
+  h1 {
+    font-size: clamp(28px, 4vw, 42px);
+    margin-bottom: 5px;
+  }
+  p {
+    font-size: 16px;
+    line-height: 1.25;
+    max-width: 75ch;
+  }
+  .panel {
+    height: 70px;
+  }
+  #keys {
+    height: min(26vh, 190px);
+  }
+  footer {
+    margin-top: 16px;
+  }
+}
+@media (max-width: 799px) {
+  main:has(#stage:not([hidden])) {
+    display: flex;
+    flex-direction: column;
+  }
+  #stage {
+    width: min(100%, 42vh);
+    margin: 0 auto;
+  }
+  #stage:not([hidden]) ~ footer {
+    order: 1;
+    margin: 10px 0;
+    gap: 4px;
+  }
+  #stage:not([hidden]) ~ .instrument {
+    display: contents;
+  }
+  #stage:not([hidden]) ~ .instrument .panel {
+    background: var(--ink);
+    height: 52px;
+    border-radius: 10px;
+  }
+  #stage:not([hidden]) ~ .instrument #keys {
+    order: 2;
+  }
+  #feedback {
+    font-size: 15px;
+  }
+}

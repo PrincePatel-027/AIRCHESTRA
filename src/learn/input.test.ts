@@ -13,9 +13,9 @@ const strike: NoteEvent = {
   time: 1,
   predicted: true,
 }
-function frame(visible: boolean) {
+function frame(visible: boolean, time = 0.95) {
   bus.emit('hand:frame', {
-    time: 0.95,
+    time,
     timeSource: 'captureTime',
     hands: visible ? [{ handedness: 'Right', score: 1, landmarks: [] }] : [],
   })
@@ -23,11 +23,14 @@ function frame(visible: boolean) {
 function hit(noteId = 'p', note = 60, outcome: 'ghost' | 'hit' = 'hit') {
   bus.emit('hit:log', { noteId, note, instrument: 'keys', outcome, predict: true })
 }
+// Fixture for the expiry policy supplied by the dev host.
+const expired = (time: number, last: number) => time - last > 0.1 + 1e-9
 function setup() {
   const l = practice(lessons[1])
   const input = connectPractice(
     (n) => l.press(n),
     () => {},
+    expired,
   )
   frame(true)
   return { l, input }
@@ -56,8 +59,8 @@ it.each(['cancel', 'ghost', 'reset', 'loss', 'stop'])(
     if (reason === 'ghost') hit('p', 60, 'ghost')
     if (reason === 'reset') input.reset()
     if (reason === 'loss') {
-      frame(false)
-      frame(true)
+      frame(false, 0.98)
+      frame(true, 1.051)
     }
     if (reason === 'stop') input.dispose()
     hit()
@@ -97,10 +100,33 @@ it('allows the tracker to start its ID sequence again after a fresh connection',
   const again = connectPractice(
     (n) => l.press(n),
     () => {},
+    expired,
   )
   frame(true)
   bus.emit('note:on', strike)
   hit()
   expect(l.state().completed).toBe(true)
   again.dispose()
+})
+
+it.each([0.066, 0.1])('keeps a confirmed strike across a %s second tracking gap', (gap) => {
+  const { l, input } = setup()
+  bus.emit('note:on', strike)
+  frame(false, 0.983)
+  expect(l.state().step).toBe(0)
+  frame(true, 0.95 + gap)
+  hit()
+  hit()
+  expect(l.state().step).toBe(1)
+  input.dispose()
+})
+it('a hard pause during a brief gap cancels the prediction immediately', () => {
+  const { l, input } = setup()
+  bus.emit('note:on', strike)
+  frame(false, 0.98)
+  input.pause()
+  frame(true, 1.01)
+  hit()
+  expect(l.state().step).toBe(0)
+  input.dispose()
 })

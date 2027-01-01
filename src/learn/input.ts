@@ -2,17 +2,21 @@ import { bus } from '../contracts/bus'
 import type { Midi } from '../contracts/types'
 
 // One connection per input session. L1 can reuse IDs when the camera restarts.
-export function connectPractice(grade: (note: Midi) => void, tracking: (visible: boolean) => void) {
+export function connectPractice(
+  grade: (note: Midi) => void,
+  tracking: (visible: boolean) => void,
+  expired: (time: number, last: number) => boolean,
+) {
   const pending = new Map<string, Midi>()
   const seen = new Set<string>()
   let visible = false
+  let lastSeen: number | undefined
   const reset = () => pending.clear()
   function pause() {
     reset()
-    if (visible) {
-      visible = false
-      tracking(false)
-    }
+    visible = false
+    if (lastSeen !== undefined) tracking(false)
+    lastSeen = undefined
   }
   function submit(note: Midi) {
     reset()
@@ -20,11 +24,12 @@ export function connectPractice(grade: (note: Midi) => void, tracking: (visible:
   }
   const off = [
     bus.on('hand:frame', (frame) => {
-      if (!frame.hands.length) pause()
-      else if (!visible) {
-        visible = true
-        tracking(true)
-      }
+      // Check on return too. A stalled camera may send no intervening empty frames.
+      if (lastSeen !== undefined && expired(frame.time, lastSeen)) pause()
+      visible = frame.hands.length > 0
+      if (!visible) return
+      if (lastSeen === undefined) tracking(true)
+      lastSeen = frame.time
     }),
     bus.on('note:on', (e) => {
       if (
