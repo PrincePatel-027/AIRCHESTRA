@@ -1,3 +1,5 @@
+import { bindScreenKey } from './screen'
+import { mountAlong } from './along'
 import { connectPractice } from './input'
 import { camera } from './camera'
 import { lessons, noteName, practice } from './practice'
@@ -53,7 +55,12 @@ function silence() {
 
 let view: ReturnType<typeof camera> | undefined
 let input: ReturnType<typeof connectPractice>
-function grade(midi: number) {
+let along: ReturnType<typeof mountAlong> | undefined
+function grade(midi: number, time?: number) {
+  if (along) {
+    if (along.press(midi, time)) void hear(midi)
+    return
+  }
   if (lesson.state().completed) return
   input?.reset()
   void hear(midi)
@@ -65,7 +72,14 @@ export function enableCamera(
   start: Parameters<typeof camera>[0],
   expired: Parameters<typeof connectPractice>[2],
 ) {
-  const connect = () => connectPractice(grade, (visible) => view?.tracking(visible), expired)
+  const connect = () =>
+    connectPractice(
+      grade,
+      (visible) => {
+        view?.tracking(visible)
+      },
+      expired,
+    )
   input = connect()
   // L1's development overlay attaches to the same video host as in the app.
   el('[data-video]').id = 'app'
@@ -79,8 +93,10 @@ export function enableCamera(
     },
     render,
   )
-  view.mark(lesson.state().target)
+  if (along) along.refresh()
+  else view.mark(lesson.state().target)
 }
+const playAlong = new URLSearchParams(location.search).has('play')
 let whites = 0
 for (let midi = 60; midi <= 72; midi++) {
   const name = noteName(midi)
@@ -92,9 +108,17 @@ for (let midi = 60; midi <= 72; midi++) {
   key.dataset.midi = String(midi)
   key.setAttribute('aria-label', name.replace('♯', ' sharp '))
   key.textContent = sharp ? '' : name
-  key.onclick = () => grade(midi)
-  key.onkeydown = (e) => {
-    if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault()
+  if (playAlong) {
+    bindScreenKey(
+      key,
+      () => (audio ??= new AudioContext()),
+      (time) => grade(midi, time),
+    )
+  } else {
+    key.onclick = () => grade(midi)
+    key.onkeydown = (e) => {
+      if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault()
+    }
   }
   keys.append(key)
 }
@@ -113,6 +137,10 @@ lessons.forEach(({ title }, i) => {
   nav.append(button)
 })
 function render() {
+  if (along) {
+    along.refresh()
+    return
+  }
   const exercise = lessons[index]
   const { target, step, completed, hint, wrongKeys } = lesson.state()
   const live = !el('#stage').hidden
@@ -167,6 +195,7 @@ soundToggle.onclick = () => {
   soundToggle.textContent = sound ? 'Sound on' : 'Sound off'
   soundToggle.setAttribute('aria-pressed', String(sound))
   listen.disabled = !sound
+  along?.soundChanged()
 }
 el('#retry').onclick = () => choose(index)
 next.onclick = () => {
@@ -179,4 +208,14 @@ next.onclick = () => {
   }
   el<HTMLButtonElement>('.target').focus({ preventScroll: true })
 }
-render()
+if (playAlong) {
+  along = mountAlong({
+    audio: () => (audio ??= new AudioContext()),
+    sound: () => sound,
+    reset: () => {
+      input?.reset()
+      silence()
+    },
+    mark: (n) => view?.mark(n),
+  })
+} else render()
