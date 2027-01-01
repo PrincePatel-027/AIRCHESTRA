@@ -11,7 +11,7 @@ import type {
   TrackNote,
   VocalClip,
 } from '../contracts/types'
-import { createPlayback } from './playback'
+import { ONE_SHOT_HOLD_S, createPlayback } from './playback'
 
 // Loop under test: loopStart 12.0 s, 2 bars of 4/4 at 120 bpm, so loopDuration is 4.0 s and
 // cycle 0 is [12, 16), cycle 1 is [16, 20). Every time is a multiple of 0.125: exact arithmetic.
@@ -350,7 +350,41 @@ describe('playback: cancelling its own loop notes', () => {
     expect(offs.map(at)).toEqual([['loop:t1:a:0', 13.5]]) // the sounding note ends normally
   })
 
-  it('(6) releases a sounded one-shot with note:off on mute and stop, and forgets it one cycle on', () => {
+  it('(7) on a 1-bar loop at 120 bpm, a mute at 2.1 s releases a 3 s one-shot from cycle 0', () => {
+    // The reviewer's case (8277383339): 1 bar of 4/4 at 120 bpm is 2.0 s, and TECH_SPEC's
+    // SAMPLE_MAX_S lets a drumkit crash ring 3.0 s. Onsets at 0 (cycle 0) and 2 (cycle 1).
+    const h = makeHarness([track('t1', { instrument: 'drumkit', notes: [note('crash', 0)] })])
+    h.loop.loopStart = 0
+    h.loop.loopDuration = 2
+    h.run(0, 2.25) // the last window [2.125, 2.25) runs at now 2.0: both onsets have sounded
+
+    h.clock.now = 2.1 // the cycle-0 crash is 2.1 s into its 3.0 s sample: still ringing
+    h.setTrack('t1', { muted: true })
+    h.playback.silence('t1')
+
+    expect(offs.map(at)).toEqual([
+      ['loop:t1:crash:0', 2.1],
+      ['loop:t1:crash:1', 2.1],
+    ])
+    expect(cancels).toEqual([])
+  })
+
+  it('(8) keeps a theremin one-shot until the next theremin onset takes the monophonic synth', () => {
+    // L2's theremin is a Tone Synth held from triggerAttack until a release, so a one-shot has no
+    // sample length to wait for; L2 drops the old id when the next theremin note:on arrives.
+    const h = makeHarness([track('t1', { instrument: 'theremin', notes: [note('th', 1)] })])
+    h.run(12, 40) // onsets 13, 17, ..., 37 (cycles 0-6): each new one takes over the synth
+    expect(h.playback.size).toBe(1)
+    h.setTrack('t1', { muted: true }) // no further onset (cycle 7 at 41) takes it over
+    h.run(40, 60) // 23 s after its onset at 37 the synth is still held
+
+    h.clock.now = 60
+    h.playback.stopAll()
+    expect(offs.map(at)).toEqual([['loop:t1:th:6', 60]]) // the one at 13 + 6 x 4 = 37
+    expect(cancels).toEqual([])
+  })
+
+  it('(6) releases a sounded one-shot with note:off on mute and stop, and forgets it after ONE_SHOT_HOLD_S', () => {
     // A one-shot has no note:off of its own, but L2 keeps its voice until the sample ends.
     const h = makeHarness([track('t1', { notes: [note('hit', 1)] })])
     h.run(12, 13.125) // onset 12 + 1 = 13 in the last window [13, 13.125), run at now 12.875
@@ -371,24 +405,30 @@ describe('playback: cancelling its own loop notes', () => {
       ['loop:t1:hit:1', 17.25],
     ])
 
-    // Kept for one loop cycle (4 s) after its onset: cycle 2's onset 21 is kept until 21 + 4 = 25.
-    // The last window of run(21, 25) runs at now 24.75 and keeps it; run(25, 25.25) ends with a
-    // window at now 25, which forgets it, so a later mute sends it nothing.
-    h.run(21, 25)
-    expect(h.playback.size).toBe(1)
-    // Cycle 3's onset is also at 25: mute without silence() so that window emits no new id.
-    h.setTrack('t1', { muted: true })
-    h.run(25, 25.25)
-    expect(h.playback.size).toBe(0)
+    // Kept ONE_SHOT_HOLD_S = 17 s after its onset, whatever the loop length. Onsets 21, 25, ...,
+    // 57 (cycles 2-11). A window run at now t keeps the onsets with onTime + 17 > t, so at most
+    // the ones in a 17 s span plus the one pending: 17 / 4 -> 5 ids (e.g. 25-41 at now 41.875).
+    let largest = 0
+    h.run(21, 60, () => (largest = Math.max(largest, h.playback.size)))
+    expect(ONE_SHOT_HOLD_S).toBe(17)
+    expect(largest).toBe(5)
+    // The last window runs at now 59.75: onTime > 42.75 keeps 45, 49, 53, 57 (cycles 8-11).
+    expect(h.playback.size).toBe(4)
+    h.clock.now = 59.75
     h.playback.silence('t1')
-    expect(offs).toHaveLength(2)
+    expect(offs.slice(2).map(at)).toEqual(
+      [8, 9, 10, 11].map((cycle) => [`loop:t1:hit:${cycle}`, 59.75]),
+    )
     expect(cancels).toEqual([])
   })
 
   it('(5) keeps the record of emitted ids bounded over many cycles, mutes, re-anchors and stops', () => {
-    // n1 sounds 0.5 s, n2 is a one-shot kept for one 4 s cycle after its onset, n3 (5 s) outlives
-    // its cycle. Upper bound: one n1, two overlapping n3 and two n2 (the last cycle's, still
-    // kept, and this cycle's) = 5 ids.
+    // n1 sounds 0.5 s, n2 is a one-shot kept ONE_SHOT_HOLD_S (17 s) after its onset, n3 (5 s)
+    // outlives its 4 s cycle. In steady play that allows one n1, two n3 and five n2 = 8 ids. This
+    // schedule keeps it lower: every unmuted span is 29 windows (3.625 s), shorter than the 4 s
+    // spacing of each note, so it holds at most one onset of each note, and the mute that ends
+    // it clears the track. Re-anchors swap a pending id for its new-grid one; stops clear. So at
+    // most 3 ids (n1, n2 and n3 of one span; windows 1-28 reach exactly that).
     const h = makeHarness([
       track('t1', {
         notes: [note('n1', 0, { duration: 0.5 }), note('n2', 2), note('n3', 3, { duration: 5 })],
@@ -427,7 +467,7 @@ describe('playback: cancelling its own loop notes', () => {
     // cancels one. No mute toggle (k = 29m, m odd) has an onset in k - 1.
     expect(ons.length).toBe(normal + 2)
     expect(cancels).toHaveLength(3)
-    expect(largest).toBeLessThanOrEqual(5)
+    expect(largest).toBe(3)
     h.playback.stopAll()
     expect(h.playback.size).toBe(0)
   })

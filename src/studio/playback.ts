@@ -18,10 +18,25 @@ export interface StudioPlayback {
   readonly size: number
 }
 
+/** How long a sounded one-shot may still ring, independent of the loop length. L2 keeps its voice
+ *  until the sample ends and reports no completion, so playback keeps the id this long, for mute,
+ *  removeTrack and stop to send it note:off (a note:off after the sample ended is a no-op in L2).
+ *  - Longest sample: TECH_SPEC 12.6 SAMPLE_MAX_S, sitar 4.0 s (crash, hat_open, guitar 3.0 s).
+ *  - Pads (tabla, drumkit) play at their own pitch (TECH_SPEC 9.2 voices.ts): at most 3.0 s.
+ *  - Sampler voices play the nearest file, one every 3 semitones, the lower one on a tie
+ *    (INSTRUMENTS 4.3-4.5), and every documented note lies inside the sampled range, so a note is
+ *    pitched down by at most 1 semitone: 3.0 s guitar strums last at most 3.0 x 2^(1/12) = 3.18 s.
+ *  - A recorded sitar note can carry meend bends (CONTRACTS TrackNote.bends) down across the
+ *    whole fretboard: 15 positions, degrees -7 to 7, two octaves = 24 semitones. 1 + 24 = 25
+ *    semitones down plays 2^(25/12) = 4.24 times slower: 4.0 x 4.24 = 16.95 s.
+ *  Rounded up to 17 s. The theremin has no sample: see playNote. */
+export const ONE_SHOT_HOLD_S = 17
+
 /** An emitted loop note. `offTime` is its note:off, held back until the window it falls in so
  *  the rack still knows the voice until then. A one-shot has none, and `forgetAt` instead. */
 interface Emitted {
   trackId: string
+  theremin: boolean
   onTime: Seconds
   offTime?: Seconds
   forgetAt?: Seconds
@@ -61,14 +76,18 @@ export function createPlayback(options: {
         time: time + bend.at,
       })
     }
-    const entry: Emitted = { trackId: track.id, onTime: time }
+    const theremin = track.instrument === 'theremin'
+    if (theremin) {
+      // L2's theremin is monophonic: this note:on takes the synth over and L2 drops the earlier
+      // id, so an earlier theremin one-shot has nothing left to release.
+      for (const [old, e] of emitted) if (e.theremin && e.offTime === undefined) emitted.delete(old)
+    }
+    const entry: Emitted = { trackId: track.id, theremin, onTime: time }
     if (note.duration !== undefined) entry.offTime = time + note.duration
-    // shortcut: a one-shot's voice rings until its sample ends (L2 keeps it in its table until
-    // then) and the rack gives no completion signal, so its id is kept for one loop cycle after
-    // the onset, for mute, removeTrack and stop to send it note:off. A sample longer than the
-    // loop rings on past that; keep it longer if a real sample does. At most two cycles of each
-    // one-shot are kept at once, so the record stays bounded.
-    else entry.forgetAt = time + loop().loopDuration
+    // A theremin one-shot holds the synth until released or taken over, so it has no time bound;
+    // at most one is kept. Any other one-shot: ONE_SHOT_HOLD_S, so per one-shot note at most
+    // ceil(ONE_SHOT_HOLD_S / loopDuration) + 1 cycles are kept and the record stays bounded.
+    else if (!theremin) entry.forgetAt = time + ONE_SHOT_HOLD_S
     emitted.set(id, entry)
   }
 
@@ -107,7 +126,7 @@ export function createPlayback(options: {
     }
   }
 
-  // Sends each note:off due before `to` and forgets one-shots one loop cycle after their onset,
+  // Sends each note:off due before `to` and forgets one-shots ONE_SHOT_HOLD_S after their onset,
   // so the record holds only notes pending, sounding, or one-shots that may still ring.
   const settle = (to: Seconds) => {
     const t = now()
