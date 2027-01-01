@@ -35,6 +35,9 @@ export interface TransportListener {
   recording?(on: boolean): void
   /** The transport stopped. */
   stopped?(): void
+  /** A BPM change re-anchored loopStart while playing: [from, to) is now up to the end of what
+   *  was already scheduled, to redo on the new grid. The next window starts at `to`. */
+  reanchored?(from: Seconds, to: Seconds): void
 }
 
 export interface StudioTransport {
@@ -246,6 +249,8 @@ export function createTransport(options: {
             ? now - elapsed * (after / before)
             : now - (mod(elapsed, before) / before) * after
         regrid(run)
+        const until = run.scheduledUntil
+        notify((listener) => listener.reanchored?.(now, until))
       }
       emitState()
       emitProject()

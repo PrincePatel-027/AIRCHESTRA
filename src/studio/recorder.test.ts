@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { bus } from '../contracts/bus'
 import type { NoteEvent, NoteSource, Project } from '../contracts/types'
@@ -101,7 +101,7 @@ describe('recorder', () => {
     expect(projectEvents).toBe(3) // the track was added, then one project:changed per note
   })
 
-  it('ignores loop, hum and beatbox notes, other instruments, count-in notes and unarmed play', () => {
+  it('ignores loop, hum and beatbox notes, other instruments and unarmed play', () => {
     const h = makeHarness()
     const keys = h.tracks.add('keys')
     h.tracks.add('tabla')
@@ -113,10 +113,25 @@ describe('recorder', () => {
     noteOn('hum', 13, {}, 'hum')
     noteOn('beat', 13, {}, 'beatbox')
     noteOn('tabla', 13, { instrument: 'tabla' }) // the armed track is keys
-    noteOn('countin', 11.875) // before loopStart 12.0: the count-in bar
     noteOn('first', 12) // exactly bar 1 beat 1
 
     expect(h.notesOf(keys?.id ?? '')?.map((n) => [n.id, n.offset])).toEqual([['first', 0]])
+  })
+
+  it('wraps a note played before loopStart to the loop end, as TASKS L3.3 mod says', () => {
+    const h = makeHarness()
+    const track = h.tracks.add('keys')
+    h.tracks.arm(track?.id ?? '')
+    h.recorder.start()
+
+    // (e.time - loopStart) mod loopDuration with loopStart 12.0 and loopDuration 4.0:
+    noteOn('early', 11.875, { predicted: true }) // beat one predicted 0.125 s early: -0.125 mod 4 = 3.875
+    noteOn('countin', 10) // half-way through the count-in bar: -2 mod 4 = 2
+
+    expect(h.notesOf(track?.id ?? '')).toEqual([
+      { id: 'early', note: 60, velocity: 0.5, offset: 3.875, recordedOffset: 3.875 },
+      { id: 'countin', note: 60, velocity: 0.5, offset: 2, recordedOffset: 2 },
+    ])
   })
 
   it('ignores notes before start and after finish', () => {
@@ -324,5 +339,162 @@ describe('recorder', () => {
     h.recorder.finish()
 
     expect(h.notesOf(track?.id ?? '')).toHaveLength(1)
+  })
+
+  it('drops a gesture note cancelled just after recording stopped', () => {
+    const h = makeHarness()
+    const track = h.tracks.add('tabla')
+    const id = track?.id ?? ''
+    h.tracks.arm(id)
+    h.recorder.start()
+    noteOn('ghost', 13, { instrument: 'tabla', predicted: true })
+
+    h.recorder.finish() // recording goes off 20 ms after the onset
+    bus.emit('note:cancel', { id: 'ghost', time: 13.08 }) // the ghost is suppressed 60 ms later
+
+    expect(h.notesOf(id)).toEqual([])
+    expect(h.undo.pop(id)).toBeUndefined() // a fully cancelled take must not eat the next undo
+  })
+
+  it('still owns the pass when the transport stops after recording went off', () => {
+    const h = makeHarness()
+    const track = h.tracks.add('tabla')
+    const id = track?.id ?? ''
+    h.tracks.arm(id)
+    h.recorder.start()
+    noteOn('ghost', 13, { instrument: 'tabla', predicted: true })
+    noteOn('real', 13.25, { instrument: 'tabla' })
+
+    h.recorder.finish() // recording off
+    h.recorder.finish() // the transport stop that follows it
+    noteOn('after-stop', 13.5, { instrument: 'tabla' }) // no new onsets while stopped
+    bus.emit('note:cancel', { id: 'ghost', time: 13.08 })
+
+    expect(h.notesOf(id)?.map((n) => n.id)).toEqual(['real'])
+    expect(h.undo.pop(id)).toEqual(['ghost', 'real']) // the take still has a note to remove
+  })
+
+  it('ignores a cancel for the previous pass once the next pass starts', () => {
+    const h = makeHarness()
+    const track = h.tracks.add('tabla')
+    const id = track?.id ?? ''
+    h.tracks.arm(id)
+    h.recorder.start()
+    noteOn('g1', 13, { instrument: 'tabla', predicted: true })
+    h.recorder.finish()
+
+    h.recorder.start() // ownership of the previous pass ends here
+    bus.emit('note:cancel', { id: 'g1', time: 13.08 })
+    h.recorder.finish()
+
+    expect(h.notesOf(id)?.map((n) => n.id)).toEqual(['g1'])
+    expect(h.undo.pop(id)).toEqual(['g1'])
+  })
+
+  it('keeps ownership only of the pass\u2019s pending gesture notes', () => {
+    const h = makeHarness()
+    const track = h.tracks.add('keys')
+    const id = track?.id ?? ''
+    h.tracks.arm(id)
+    h.recorder.start()
+    noteOn('typed', 13, {}, 'keyboard') // the keyboard is never ghost-suppressed
+    noteOn('done', 13.25)
+    bus.emit('note:off', { id: 'done', time: 13.5 }) // ended inside the pass
+    h.recorder.finish()
+
+    bus.emit('note:cancel', { id: 'typed', time: 13.08 })
+    bus.emit('note:cancel', { id: 'done', time: 13.6 })
+    bus.emit('note:cancel', { id: 'stranger', time: 13.6 }) // never recorded
+
+    expect(h.notesOf(id)?.map((n) => n.id)).toEqual(['typed', 'done'])
+    expect(h.undo.pop(id)).toEqual(['typed', 'done'])
+  })
+
+  it('does not throw when the track was removed before a late cancel', () => {
+    const h = makeHarness()
+    const track = h.tracks.add('tabla')
+    const id = track?.id ?? ''
+    h.tracks.arm(id)
+    h.recorder.start()
+    noteOn('ghost', 13, { instrument: 'tabla', predicted: true })
+    h.recorder.finish()
+
+    h.tracks.remove(id)
+    bus.emit('note:cancel', { id: 'ghost', time: 13.08 })
+
+    expect(h.project.current.tracks).toEqual([])
+  })
+
+  it('leaves the earlier take undoable when the last one is fully cancelled late', () => {
+    const h = makeHarness()
+    const track = h.tracks.add('tabla')
+    const id = track?.id ?? ''
+    h.tracks.arm(id)
+
+    h.recorder.start()
+    noteOn('a', 13, { instrument: 'tabla' })
+    h.recorder.finish()
+    h.recorder.start()
+    noteOn('ghost', 14, { instrument: 'tabla', predicted: true })
+    h.recorder.finish()
+    bus.emit('note:cancel', { id: 'ghost', time: 14.08 })
+
+    expect(h.notesOf(id)?.map((n) => n.id)).toEqual(['a'])
+    expect(h.undo.pop(id)).toEqual(['a']) // the first press of undo reaches the real take
+    expect(h.undo.pop(id)).toBeUndefined()
+  })
+
+  it('keeps only predicted gesture notes after the pass: a confirmed hit is never ghost-cancelled', () => {
+    const h = makeHarness()
+    const track = h.tracks.add('tabla')
+    const id = track?.id ?? ''
+    h.tracks.arm(id)
+    h.recorder.start()
+    noteOn('hit', 13, { instrument: 'tabla' }) // a reactive gesture hit: predicted is absent
+    h.recorder.finish()
+
+    bus.emit('note:cancel', { id: 'hit', time: 13.08 }) // not this recorder's to honour
+
+    expect(h.notesOf(id)?.map((n) => n.id)).toEqual(['hit'])
+    expect(h.undo.pop(id)).toEqual(['hit'])
+  })
+
+  it('unsubscribes note:cancel once no predicted note is left, with one project:changed per cancel', () => {
+    // Counts live note:cancel subscriptions by wrapping bus.on; every other event passes through.
+    const on = bus.on.bind(bus)
+    let cancelSubscriptions = 0
+    const spy = vi.spyOn(bus, 'on').mockImplementation(((event, fn) => {
+      const off = on(event, fn)
+      if (event !== 'note:cancel') return off
+      cancelSubscriptions++
+      return () => {
+        cancelSubscriptions--
+        off()
+      }
+    }) as typeof bus.on)
+    try {
+      const h = makeHarness()
+      const track = h.tracks.add('tabla')
+      const id = track?.id ?? ''
+      h.tracks.arm(id)
+
+      h.recorder.start()
+      expect(cancelSubscriptions).toBe(1) // during a pass, every recorded note can be cancelled
+      noteOn('ghost', 13, { instrument: 'tabla', predicted: true })
+      h.recorder.finish()
+      expect(cancelSubscriptions).toBe(1) // one predicted id is still owned after the pass
+
+      const before = projectEvents
+      bus.emit('note:cancel', { id: 'ghost', time: 13.08 })
+      expect(projectEvents).toBe(before + 1) // exactly the one removal, from this recorder only
+      expect(cancelSubscriptions).toBe(0) // the set is empty: nothing is left to listen for
+
+      h.recorder.start()
+      noteOn('hit', 14, { instrument: 'tabla' }) // not predicted
+      h.recorder.finish()
+      expect(cancelSubscriptions).toBe(0) // nothing predicted to keep: released at finish
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

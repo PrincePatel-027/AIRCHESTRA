@@ -117,6 +117,39 @@ it('renders only the audible tracks, including bends, releases and cached clips,
   }
 })
 
+it('flushes a final-cycle note:off into the WAV tail without live bus traffic', async () => {
+  const { tracks, rack, render, rawContext } = setup()
+  tracks[0].notes = [
+    {
+      id: 'tail',
+      note: 60,
+      offset: 1.75,
+      recordedOffset: 1.75,
+      velocity: 0.8,
+      duration: 0.5,
+    },
+  ]
+  const channel = new Float32Array(SAMPLE_RATE * 4) // one 2 s loop + the 2 s export tail
+  channel[100] = 0.25 // non-silent render, so the fallback does not run
+  const output = { getChannelData: () => channel }
+  tone.Offline.mockImplementation(async (callback) => {
+    await callback({ rawContext })
+    return output
+  })
+  const liveOff = vi.fn()
+  const off = bus.on('note:off', liveOff)
+  try {
+    await render(1)
+  } finally {
+    off()
+  }
+
+  expect(rack.noteOn.mock.calls.map(([e]) => e.time)).toEqual([1.75])
+  // The onset window ends at 2.0, but the due release is 2.25 in the export tail.
+  expect(rack.noteOff.mock.calls.map(([e]) => e.time)).toEqual([2.25])
+  expect(liveOff).not.toHaveBeenCalled()
+})
+
 it.each(['silence', 'exception'])(
   'retries %s on a native offline context and releases both racks',
   async (mode) => {
@@ -223,5 +256,7 @@ it('advances the offline clock before scheduling later attacks beyond the rack c
   expect(tone.Offline).not.toHaveBeenCalled()
   expect(batches).toEqual(Array.from({ length: 39 }, (_, i) => i + 1))
   expect(rack.noteOn).toHaveBeenCalledTimes(40)
+  expect(rack.noteOff).toHaveBeenCalledTimes(40)
+  expect(Math.max(...rack.noteOff.mock.calls.map(([e]) => e.time))).toBeCloseTo(4.425, 9)
   expect(rack.dispose).toHaveBeenCalledOnce()
 })
