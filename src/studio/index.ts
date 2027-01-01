@@ -11,6 +11,7 @@ import {
 import type { CreateInstruments, InstrumentRack, Studio } from '../contracts/api'
 import type { Project, StorageStatus } from '../contracts/types'
 import { createClips } from './clips'
+import { exportAudio } from './export-audio'
 import { createPlayback } from './playback'
 import { quantizeNotes } from './quantize'
 import { createRecorder } from './recorder'
@@ -22,7 +23,6 @@ export function createStudio(
   ctx: AudioContext,
   sound: { rack: InstrumentRack; createInstruments: CreateInstruments },
 ): Studio {
-  void sound.createInstruments // export is TASKS L3.7
   // In memory only until TASKS L3.6 (storage, newProject, restore).
   const project: { current: Project } = {
     current: {
@@ -138,7 +138,14 @@ export function createStudio(
     listProjects: async () => [],
     deleteProject: async () => undefined,
     setExportCanvas() {},
-    exportAudio: async () => new Blob([], { type: 'audio/wav' }),
+    exportAudio: (loops) =>
+      exportAudio({
+        tracks: project.current.tracks,
+        loops,
+        loopDuration: transport.getState().loopDuration,
+        clips,
+        createInstruments: sound.createInstruments,
+      }),
     exportVideo: async () => new Blob([], { type: 'video/webm' }),
   }
 }

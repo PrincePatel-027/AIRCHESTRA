@@ -14,6 +14,10 @@ export interface StudioPlayback {
   /** The loop was re-anchored on a BPM change: old-grid notes that have not sounded are
    *  cancelled, sounding ones end normally, and the new grid's notes in [from, to) are emitted. */
   reanchor(from: Seconds, to: Seconds): void
+  /** The offline export stops onset windows at the loop end. Schedule every finite release still
+   *  held by playback, including releases that fall in the export tail, through the selected
+   *  note sink. One-shots have no note:off to flush. */
+  flushNoteOffs(): void
   /** How many emitted loop ids are still tracked (pending, or sounding with a note:off due). */
   readonly size: number
 }
@@ -45,9 +49,11 @@ interface Emitted {
 /** TASKS L3.4 / TECH_SPEC 9.3: apart from the export, the only place loop time becomes context
  *  time (`cycleStart + offset`). The other direction is recorder.ts. */
 export function createPlayback(options: {
-  project: { current: Project }
+  project: { current: Pick<Project, 'tracks'> }
   loop: () => { loopStart: Seconds; loopDuration: Seconds }
   clips: Pick<StudioClips, 'peek' | 'prefetch'>
+  // Export injects its offline rack. Live playback publishes onto the shared bus by default.
+  notes?: Pick<InstrumentRack, 'noteOn' | 'noteOff' | 'bend'>
   rack: Pick<InstrumentRack, 'playAudio'>
   now: () => Seconds // ctx.currentTime
 }): StudioPlayback {
@@ -57,9 +63,15 @@ export function createPlayback(options: {
   // may still be sounding (the rack keys its voices by id).
   let grid = 0
 
+  const notes: Pick<InstrumentRack, 'noteOn' | 'noteOff' | 'bend'> = options.notes ?? {
+    noteOn: (e) => bus.emit('note:on', e),
+    noteOff: (e) => bus.emit('note:off', e),
+    bend: (e) => bus.emit('note:bend', e),
+  }
+
   const playNote = (track: Track, note: TrackNote, cycle: number, time: Seconds) => {
     const id = `loop:${track.id}:${note.id}:${cycle}${grid > 0 ? `:${grid}` : ''}`
-    bus.emit('note:on', {
+    notes.noteOn({
       id,
       instrument: track.instrument,
       note: note.note,
@@ -69,7 +81,7 @@ export function createPlayback(options: {
       source: 'loop',
     })
     for (const bend of note.bends ?? []) {
-      bus.emit('note:bend', {
+      notes.bend({
         instrument: track.instrument,
         noteId: id,
         semitones: bend.semitones,
@@ -134,7 +146,7 @@ export function createPlayback(options: {
       if (entry.offTime === undefined) {
         if (entry.forgetAt !== undefined && entry.forgetAt <= t) emitted.delete(id)
       } else if (entry.offTime < to) {
-        bus.emit('note:off', { id, time: entry.offTime })
+        notes.noteOff({ id, time: entry.offTime })
         emitted.delete(id)
       }
     }
@@ -174,6 +186,14 @@ export function createPlayback(options: {
       if (!(to > from)) return
       emit(from, to, false)
       settle(to)
+    },
+
+    flushNoteOffs() {
+      for (const [id, entry] of emitted) {
+        if (entry.offTime === undefined) continue
+        notes.noteOff({ id, time: entry.offTime })
+        emitted.delete(id)
+      }
     },
 
     get size() {
