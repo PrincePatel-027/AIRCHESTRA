@@ -90,6 +90,7 @@ export async function exportAudio({
         clips,
         rack,
         notes: rack,
+        now: () => ctx.currentTime,
       })
     }
     try {

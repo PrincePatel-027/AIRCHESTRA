@@ -1,6 +1,8 @@
 export interface StudioUndo {
   push(trackId: string, noteIds: readonly string[]): void
   pop(trackId: string): string[] | undefined
+  /** Takes out the newest take with exactly these ids, wherever it is in the stack. */
+  remove(trackId: string, noteIds: readonly string[]): void
   clear(trackId: string): void
 }
 
@@ -18,6 +20,18 @@ export function createUndo(): StudioUndo {
     pop(trackId) {
       const stack = stacks.get(trackId)
       return stack?.pop()
+    },
+
+    remove(trackId, noteIds) {
+      const stack = stacks.get(trackId) ?? []
+      const same = (take: string[]) =>
+        take.length === noteIds.length && take.every((id, i) => id === noteIds[i])
+      for (let i = stack.length - 1; i >= 0; i--) {
+        if (same(stack[i] ?? [])) {
+          stack.splice(i, 1)
+          return
+        }
+      }
     },
 
     clear(trackId) {

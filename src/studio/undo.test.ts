@@ -26,6 +26,21 @@ describe('undo', () => {
     expect(undo.pop('t1')).toBeUndefined()
   })
 
+  it('removes one exact take from anywhere in the stack and leaves the others in order', () => {
+    const undo = createUndo()
+    undo.push('t1', ['a'])
+    undo.push('t1', ['ghost']) // a recording pass whose only note is later cancelled
+    undo.push('t1', ['h1']) // an addNotes call after that pass
+
+    undo.remove('t1', ['ghost'])
+    undo.remove('t1', ['never-pushed'])
+    undo.remove('t2', ['a'])
+
+    expect(undo.pop('t1')).toEqual(['h1'])
+    expect(undo.pop('t1')).toEqual(['a'])
+    expect(undo.pop('t1')).toBeUndefined()
+  })
+
   it('forgets a track on clear', () => {
     const undo = createUndo()
     undo.push('t1', ['a'])

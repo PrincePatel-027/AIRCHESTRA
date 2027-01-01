@@ -481,6 +481,33 @@ describe('transport', () => {
     expect(windows).toHaveLength(3)
   })
 
+  it('tells listeners the span [now, scheduledUntil) to redo on a BPM re-anchor, only while playing', () => {
+    const h = makeHarness()
+    const log: string[] = []
+    const spans: [number, number][] = []
+    h.transport.listen({
+      window: (from, to) => log.push(`window ${from.toFixed(2)}-${to.toFixed(2)}`),
+      reanchored: (from, to) => {
+        spans.push([from, to])
+        log.push(`reanchored loopStart ${h.transport.getState().loopStart.toFixed(2)}`)
+      },
+    })
+    h.transport.setBpm(100) // stopped: nothing is scheduled, so nothing to redo
+    h.transport.play() // starts at 10.0
+    h.runWindows(10, 3) // windows up to 10.3; the last ran at currentTime 10.1
+
+    h.raw.currentTime = 10.15
+    h.transport.setBpm(96)
+    h.runWindows(10.3, 1) // the next window starts where scheduling stopped
+
+    expect(spans).toHaveLength(1)
+    expect(spans[0]?.[0]).toBe(10.15)
+    expect(spans[0]?.[1]).toBeCloseTo(10.3, 9)
+    // loopStart is already the new one when listeners hear of it: 100 bpm loop 4.8 s, 0.15 s in,
+    // so 10.15 - (0.15 / 4.8) x 5.0 = 9.99375 at 96 bpm.
+    expect(log.slice(-2)).toEqual(['reanchored loopStart 9.99', 'window 10.30-10.40'])
+  })
+
   it('rejects invalid values without emitting or changing state', () => {
     const h = makeHarness()
     const before = h.transport.getState()
