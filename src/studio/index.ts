@@ -52,12 +52,17 @@ export function createStudio(
     loop: () => transport.getState(),
     clips,
     rack: sound.rack,
+    now: () => ctx.currentTime,
   })
   transport.listen({
     window: (from, to) => playback.window(from, to),
+    reanchored: (from, to) => playback.reanchor(from, to),
+    stopped: () => playback.stopAll(),
     recording: (on) => (on ? recorder.start() : recorder.finish()),
-    // play() while recording goes back to position 0: the pass so far is one take, a new one starts
+    // play() while playing goes back to position 0: loop notes already sent stop, and while
+    // recording the pass so far is one take and a new one starts
     restarted: () => {
+      playback.stopAll()
       if (!transport.getState().recording) return
       recorder.finish()
       recorder.start()
@@ -79,9 +84,13 @@ export function createStudio(
     removeTrack: (trackId) => {
       tracks.remove(trackId)
       undo.clear(trackId)
+      playback.silence(trackId)
     },
     renameTrack: (trackId, name) => tracks.rename(trackId, name),
-    setMuted: (trackId, muted) => tracks.setMuted(trackId, muted),
+    setMuted: (trackId, muted) => {
+      tracks.setMuted(trackId, muted)
+      if (muted) playback.silence(trackId) // notes already sent stop now, not after they play
+    },
     setVolume: (trackId, volume) => tracks.setVolume(trackId, volume),
     armTrack: (trackId) => tracks.arm(trackId),
     undoLastTake(trackId) {
@@ -109,7 +118,11 @@ export function createStudio(
         throw new Error('studio: addNotes needs note ids that are unique on the track')
       }
       if (notes.length === 0) return
-      tracks.edit(trackId, (t) => ({ ...t, notes: [...t.notes, ...notes.map((n) => ({ ...n }))] }))
+      // Copied down to each bend, so the caller keeps no handle on stored notes.
+      const copies = notes.map((n) =>
+        n.bends ? { ...n, bends: n.bends.map((b) => ({ ...b })) } : { ...n },
+      )
+      tracks.edit(trackId, (t) => ({ ...t, notes: [...t.notes, ...copies] }))
       undo.push(trackId, ids) // one addNotes call is one take
     },
     setClip(trackId, clip, rawClip) {

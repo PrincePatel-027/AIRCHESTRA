@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { bus } from '../contracts/bus'
 import type {
+  NoteCancel,
   NoteEvent,
   NoteOff,
   PitchBend,
@@ -61,10 +62,13 @@ function makeHarness(tracks: Track[]) {
     prefetch: vi.fn(async (blob: Blob) => buffers.get(blob)),
   }
   const rack = { playAudio: vi.fn() }
-  const playback = createPlayback({ project, loop: () => loop, clips, rack })
+  const clock = { now: 0 } // ctx.currentTime as playback sees it
+  const playback = createPlayback({ project, loop: () => loop, clips, rack, now: () => clock.now })
   // Runs contiguous windows [from, from + STEP) ... up to `to`, like Tone's repeat would.
+  // Each window runs one window ahead of its time, as Tone's look-ahead does: now = start - STEP.
   const run = (from: number, to: number, between?: (windowStart: number) => void) => {
     for (let start = from; start < to; start += STEP) {
+      clock.now = start - STEP
       between?.(start)
       playback.window(start, start + STEP)
     }
@@ -75,21 +79,24 @@ function makeHarness(tracks: Track[]) {
       tracks: project.current.tracks.map((t) => (t.id === id ? { ...t, ...patch } : t)),
     }
   }
-  return { project, loop, buffers, clips, rack, playback, run, setTrack }
+  return { project, loop, buffers, clips, rack, clock, playback, run, setTrack }
 }
 
 let ons: NoteEvent[] = []
 let offs: NoteOff[] = []
+let cancels: NoteCancel[] = []
 let bends: PitchBend[] = []
 let unsubscribe: VoidFunction[] = []
 
 beforeEach(() => {
   ons = []
   offs = []
+  cancels = []
   bends = []
   unsubscribe = [
     bus.on('note:on', (e) => ons.push(e)),
     bus.on('note:off', (e) => offs.push(e)),
+    bus.on('note:cancel', (e) => cancels.push(e)),
     bus.on('note:bend', (e) => bends.push(e)),
   ]
 })
@@ -258,6 +265,119 @@ describe('playback', () => {
     h.playback.window(14.75, 15.25)
 
     expect(ons.map((e) => e.time)).toEqual([13, 14.75])
+  })
+})
+
+// CONTRACTS bus table (#66 ruling 8276684443): studio may note:cancel a loop: note it emitted that
+// has not sounded yet; a sounding one gets note:off (studio already owns note:off). L2 turns a
+// cancel at or before the voice start into silence (TASKS L2 done-when, schedule.ts planCancel).
+describe('playback: cancelling its own loop notes', () => {
+  const at = (e: NoteCancel | NoteOff) => [e.id, e.time]
+
+  it('(1) cancels a muted track\u2019s emitted onset before it sounds, and unmute brings the next cycle', () => {
+    const h = makeHarness([track('t1', { notes: [note('n1', 1.5, { duration: 0.25 })] })])
+    h.run(12, 13.625) // the last window [13.5, 13.625) runs at now 13.375: onset 12 + 1.5 = 13.5 is emitted
+    expect(ons.map((e) => [e.id, e.time])).toEqual([['loop:t1:n1:0', 13.5]])
+
+    h.clock.now = 13.4375 // 0.0625 s before the onset: not sounded yet
+    h.setTrack('t1', { muted: true })
+    h.playback.silence('t1')
+
+    expect(cancels.map(at)).toEqual([['loop:t1:n1:0', 13.4375]]) // at once: within one window
+    expect(offs).toEqual([]) // a not-yet-sounded note gets note:cancel, never note:off
+    expect(h.playback.size).toBe(0)
+    h.run(13.625, 16) // muted: its note:off at 13.5 + 0.25 = 13.75 is never emitted either
+    expect(offs).toEqual([])
+
+    h.setTrack('t1', { muted: false })
+    h.run(16, 17.625) // cycle 1: 16 + 1.5 = 17.5
+    expect(ons.map((e) => [e.id, e.time])).toEqual([
+      ['loop:t1:n1:0', 13.5],
+      ['loop:t1:n1:1', 17.5],
+    ])
+    expect(cancels).toHaveLength(1)
+  })
+
+  it('(2) releases a muted track\u2019s sounding note with note:off now, not note:cancel', () => {
+    const h = makeHarness([track('t1', { notes: [note('n1', 1.5, { duration: 1 })] })])
+    h.run(12, 13.625) // onset 13.5, its note:off due at 13.5 + 1 = 14.5
+
+    h.clock.now = 13.75 // 0.25 s after the onset: sounding
+    h.setTrack('t1', { muted: true })
+    h.playback.silence('t1')
+    h.run(13.625, 15) // the window holding 14.5 adds no second note:off
+
+    expect(offs.map(at)).toEqual([['loop:t1:n1:0', 13.75]])
+    expect(cancels).toEqual([])
+    expect(h.playback.size).toBe(0)
+  })
+
+  it('(3) on stop cancels the pending note, releases the sounding one, and a second stop adds nothing', () => {
+    const h = makeHarness([
+      track('t1', {
+        notes: [note('a', 1, { duration: 1 }), note('b', 1.25, { duration: 0.5 })],
+      }),
+    ])
+    h.run(12, 13.375) // last window [13.25, 13.375) at now 13.125: a at 13 sounds, b at 13.25 pending
+
+    h.playback.stopAll()
+    h.playback.stopAll()
+
+    expect(cancels.map(at)).toEqual([['loop:t1:b:0', 13.125]])
+    expect(offs.map(at)).toEqual([['loop:t1:a:0', 13.125]]) // not its own 13 + 1 = 14
+    expect(h.playback.size).toBe(0)
+  })
+
+  it('(4) on a re-anchor cancels old-grid pending notes and emits the new grid once, no gap', () => {
+    const h = makeHarness([
+      track('t1', {
+        notes: [note('a', 1, { duration: 0.5 }), note('b', 1.25), note('c', 1.5)],
+      }),
+    ])
+    h.run(12, 13.375) // scheduled up to 13.375, now 13.125: a at 13 sounds, b at 13.25 pending
+
+    h.loop.loopStart = 11.9375 // new grid: a 12.9375 (before now), b 13.1875, c 13.4375
+    h.playback.reanchor(13.125, 13.375) // [now, scheduledUntil) on the new grid
+    h.run(13.375, 13.625) // scheduling continues from scheduledUntil
+
+    expect(cancels.map(at)).toEqual([['loop:t1:b:0', 13.125]]) // a has sounded: kept, not cancelled
+    expect(ons.map((e) => [e.id, e.time])).toEqual([
+      ['loop:t1:a:0', 13],
+      ['loop:t1:b:0', 13.25],
+      ['loop:t1:b:0:1', 13.1875], // inside [13.125, 13.375): emitted by the re-anchor
+      ['loop:t1:c:0:1', 13.4375], // at or after 13.375: by the next window, exactly once
+    ])
+    expect(offs.map(at)).toEqual([['loop:t1:a:0', 13.5]]) // the sounding note ends normally
+  })
+
+  it('(5) keeps the record of emitted ids bounded over many cycles, mutes, re-anchors and stops', () => {
+    // n1 sounds 0.5 s, n2 is a one-shot, n3 (5 s) outlives its 4 s cycle. At most: one n1, two
+    // overlapping n3 and one pending n2 = 4 ids; one-shots are forgotten once they have sounded.
+    const h = makeHarness([
+      track('t1', {
+        notes: [note('n1', 0, { duration: 0.5 }), note('n2', 2), note('n3', 3, { duration: 5 })],
+      }),
+    ])
+    let largest = 0
+    let windows = 0
+    h.run(12, 212, (start) => {
+      windows++
+      if (windows % 29 === 0) {
+        const muted = !h.project.current.tracks[0]?.muted
+        h.setTrack('t1', { muted })
+        if (muted) h.playback.silence('t1')
+      }
+      if (windows % 37 === 0) h.playback.reanchor(h.clock.now, start)
+      if (windows % 101 === 0) h.playback.stopAll()
+      largest = Math.max(largest, h.playback.size)
+    })
+
+    // 50 cycles x 3 notes = 150 onsets; muted every other 29-window span, so about half play.
+    expect(ons.length).toBeGreaterThan(60)
+    expect(ons.length).toBeLessThan(90)
+    expect(largest).toBeLessThanOrEqual(4)
+    h.playback.stopAll()
+    expect(h.playback.size).toBe(0)
   })
 })
 

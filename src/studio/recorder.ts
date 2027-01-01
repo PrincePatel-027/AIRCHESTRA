@@ -15,13 +15,14 @@ interface Recorded {
   trackId: string
   onTime: Seconds // context time of the note:on, to turn later events into durations and bend times
   ended: boolean
-  source: NoteEvent['source']
+  ghostable: boolean // a predicted gesture onset: vision may still ghost-cancel it (CONTRACTS)
 }
 
 export interface StudioRecorder {
   start(): void // begins a pass; a second call while recording does nothing
   finish(): void // ends the pass: each track's notes become one undoable take, and a late
-  // note:cancel for one of this pass's gesture notes is still honoured until the next start()
+  // note:cancel for one of this pass's predicted gesture notes is still honoured until the next
+  // start() or until none of them is left
 }
 
 export function createRecorder(options: {
@@ -31,11 +32,19 @@ export function createRecorder(options: {
 }): StudioRecorder {
   const { tracks, loop, undo } = options
   let listening: VoidFunction[] = [] // note:on, note:off and note:bend: only while recording
-  // note:cancel outlives the pass (see finish), so it is unsubscribed on the next start instead.
+  // note:cancel outlives the pass (see finish): unsubscribed once no owned id is left, or on the
+  // next start.
   let cancelOff: VoidFunction | undefined
   let recorded = new Map<string, Recorded>() // by note id, for this pass only
   let take = new Map<string, string[]>() // track id -> ids this pass added, in order
   let pushed = new Map<string, string[]>() // track id -> the ids finish() handed to undo
+
+  // After the pass, nothing is left to cancel once the owned set is empty.
+  const releaseIfDone = () => {
+    if (listening.length > 0 || recorded.size > 0) return
+    cancelOff?.()
+    cancelOff = undefined
+  }
 
   const editNote = (
     noteId: string,
@@ -51,7 +60,10 @@ export function createRecorder(options: {
         return next ? [next] : []
       }),
     }))
-    if (!found) recorded.delete(noteId) // the track was removed during the pass
+    if (!found) {
+      recorded.delete(noteId) // the track was removed
+      releaseIfDone()
+    }
   }
 
   const onNoteOn = (e: NoteEvent) => {
@@ -59,7 +71,8 @@ export function createRecorder(options: {
     const track = tracks.armed()
     if (!track || track.instrument !== e.instrument || recorded.has(e.id)) return
     const { loopStart, loopDuration } = loop()
-    if (e.time < loopStart) return // the count-in bar is not part of the loop
+    // TASKS L3.3 literally: a note before loopStart (count-in, or beat one predicted early) wraps
+    // to the loop end.
     const offset = toLoopTime(e.time, loopStart, loopDuration)
     const note: TrackNote = {
       id: e.id,
@@ -69,7 +82,12 @@ export function createRecorder(options: {
       recordedOffset: offset,
     }
     if (!tracks.edit(track.id, (t) => ({ ...t, notes: [...t.notes, note] }))) return
-    recorded.set(e.id, { trackId: track.id, onTime: e.time, ended: false, source: e.source })
+    recorded.set(e.id, {
+      trackId: track.id,
+      onTime: e.time,
+      ended: false,
+      ghostable: e.source === 'gesture' && e.predicted === true,
+    })
     take.set(track.id, [...(take.get(track.id) ?? []), e.id])
   }
 
@@ -81,16 +99,13 @@ export function createRecorder(options: {
   }
 
   /** The take is already on the undo stack when a cancel arrives after the pass (see finish).
-   *  Once its last note is gone the take would remove nothing, so take it back off rather than
-   *  let it swallow the next undo. Only when it is still the newest take of that track. */
+   *  Once its last note is gone the take would remove nothing, so take exactly that take out,
+   *  wherever it is, rather than let it swallow a later undo. */
   const dropStaleTake = (trackId: string) => {
     const ours = pushed.get(trackId)
     if (!ours) return
     pushed.delete(trackId)
-    const top = undo.pop(trackId)
-    if (!top) return
-    const isOurs = top.length === ours.length && top.every((id, i) => id === ours[i])
-    if (!isOurs) undo.push(trackId, top) // something was added after the pass: leave it alone
+    undo.remove(trackId, ours)
   }
 
   const onNoteCancel = (e: { id: string }) => {
@@ -101,6 +116,7 @@ export function createRecorder(options: {
     const remaining = (take.get(entry.trackId) ?? []).filter((id) => id !== e.id)
     take.set(entry.trackId, remaining)
     if (remaining.length === 0) dropStaleTake(entry.trackId) // no-op during the pass: nothing pushed yet
+    releaseIfDone()
   }
 
   const onBend = (e: { noteId?: string; semitones: number; time: Seconds }) => {
@@ -137,13 +153,13 @@ export function createRecorder(options: {
         undo.push(trackId, ids)
         if (ids.length > 0) pushed.set(trackId, [...ids])
       }
-      // A gesture note is ghost-suppressed shortly after its onset (CONTRACTS note:cancel), which
-      // can land after the pass ended. Keep exactly those ids, so a cancelled ghost is still
-      // dropped: one bounded set, each id released when it is cancelled and all of them on the
-      // next start. New onsets are not accepted: note:on is unsubscribed above.
-      recorded = new Map(
-        [...recorded].filter(([, entry]) => entry.source === 'gesture' && !entry.ended),
-      )
+      // A predicted gesture note is ghost-suppressed shortly after its onset (CONTRACTS
+      // note:cancel), which can land after the pass ended. Keep exactly those ids, so a cancelled
+      // ghost is still dropped: one bounded set, each id released when it is cancelled, the
+      // subscription when the set is empty, and all of it on the next start. New onsets are not
+      // accepted: note:on is unsubscribed above.
+      recorded = new Map([...recorded].filter(([, entry]) => entry.ghostable && !entry.ended))
+      releaseIfDone()
     },
   }
 }
