@@ -14,6 +14,10 @@ export interface StudioPlayback {
   /** The loop was re-anchored on a BPM change: old-grid notes that have not sounded are
    *  cancelled, sounding ones end normally, and the new grid's notes in [from, to) are emitted. */
   reanchor(from: Seconds, to: Seconds): void
+  /** The offline export stops onset windows at the loop end. Schedule every finite release still
+   *  held by playback, including releases that fall in the export tail, through the selected
+   *  note sink. One-shots have no note:off to flush. */
+  flushNoteOffs(): void
   /** How many emitted loop ids are still tracked (pending, or sounding with a note:off due). */
   readonly size: number
 }
@@ -182,6 +186,14 @@ export function createPlayback(options: {
       if (!(to > from)) return
       emit(from, to, false)
       settle(to)
+    },
+
+    flushNoteOffs() {
+      for (const [id, entry] of emitted) {
+        if (entry.offTime === undefined) continue
+        notes.noteOff({ id, time: entry.offTime })
+        emitted.delete(id)
+      }
     },
 
     get size() {

@@ -16,6 +16,7 @@ async function renderWindows(
   raw: OfflineAudioContext,
   end: number,
   play: (from: number, to: number) => void,
+  flushNoteOffs: () => void,
 ) {
   let from = 0,
     index = 0
@@ -33,6 +34,7 @@ async function renderWindows(
     await Promise.race([pause, result])
     step()
     pause = from < end ? raw.suspend(from) : undefined
+    if (!pause) flushNoteOffs() // schedule releases in the 2 s tail before rendering resumes
     await raw.resume()
   }
   return result
@@ -101,8 +103,9 @@ export async function exportAudio({
           sampleRate: SAMPLE_RATE,
         })
         const player = await prepare(raw)
-        if (windowed) return await renderWindows(raw, end, player.window)
+        if (windowed) return await renderWindows(raw, end, player.window, player.flushNoteOffs)
         player.window(0, end)
+        player.flushNoteOffs()
         return await raw.startRendering()
       }
       const live = Tone.getContext()
@@ -111,6 +114,7 @@ export async function exportAudio({
           async (off) => {
             const player = await prepare(off.rawContext)
             player.window(0, end)
+            player.flushNoteOffs()
           },
           duration,
           2,
