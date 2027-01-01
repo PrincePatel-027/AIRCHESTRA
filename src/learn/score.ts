@@ -41,9 +41,9 @@ export function attempt(notes: number[], start: number, bpm: number) {
       ) {
         if (notes[j] !== note || used.has(j)) continue
         const distance = Math.abs(position - j)
-        // At a whole beat's delay prefer the earlier note over an equally
-        // distant future one. Don't consume the next beat on an exact downbeat.
-        if (j - position >= 1 - epsilon || distance > 1 + epsilon || distance >= best - epsilon)
+        // Only a late press may reach a whole beat. An upcoming note must be within
+        // half a beat, or a wrong key that matches the next note would count as early.
+        if (j - position > 0.5 + epsilon || distance > 1 + epsilon || distance >= best - epsilon)
           continue
         i = j
         best = distance
