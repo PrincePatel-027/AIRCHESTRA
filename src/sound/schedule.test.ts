@@ -137,7 +137,8 @@ describe('voice table', () => {
     voices.cancel({ id: 'n1', time: 0.5 })
     expect(voice.stop).toHaveBeenCalledTimes(1)
     expect(gain.setValueAtTime).not.toHaveBeenCalled()
-    expect(voices.size).toBe(0)
+    // Still counted until its scheduled stop at its start (1), then gone.
+    expect(voices.size).toBe(1)
   })
 
   it('a note-scoped bend moves only that note, in cents, clamped in time', () => {
@@ -189,7 +190,10 @@ describe('voice table', () => {
     expect(gain.linearRampToValueAtTime).toHaveBeenCalledWith(0, 2 + 0.03)
     expect(voice.stop).toHaveBeenCalledTimes(1)
     expect(voice.stop).toHaveBeenCalledWith(2 + 0.03)
-    expect(voices.size).toBe(0)
+    // Unchanged by the MAX_VOICES fix (#72 case): a cancel after note:off does not reach the fading voice.
+    voices.cancel({ id: 'n1', time: 1.5 })
+    expect(voice.stop).toHaveBeenCalledTimes(1)
+    expect(gain.linearRampToValueAtTime).toHaveBeenCalledTimes(1)
   })
 
   it('release before the voice starts begins at its start; a past release begins now', () => {
@@ -231,6 +235,100 @@ describe('voice table', () => {
     // Re-adding a held id replaces it in place and steals nothing.
     voices.add(made[32].voice)
     expect(made[1].voice.stop).not.toHaveBeenCalled()
+  })
+
+  // Review #5 (8274232483): fading voices stay counted toward MAX_VOICES until onended or their scheduled stop.
+  function full(nowValue: number) {
+    const t = table(nowValue)
+    const made = Array.from({ length: MAX_VOICES + 1 }, (_, i) => fakeVoice(`n${i}`, 1))
+    for (const { voice } of made.slice(0, MAX_VOICES)) t.voices.add(voice)
+    return { ...t, made }
+  }
+
+  it('released and cancelled voices still count: voice 33 after 16 releases and 16 cancels keeps 32 alive', () => {
+    const { voices, made } = full(2)
+    for (const { voice } of made.slice(0, 16)) voices.release({ id: voice.id, time: 2 })
+    for (const { voice } of made.slice(16, 32)) voices.cancel({ id: voice.id, time: 2 })
+    expect(voices.size).toBe(MAX_VOICES)
+    const before = made.map(({ gain, voice }) => [
+      gain.linearRampToValueAtTime.mock.calls.length,
+      voice.stop.mock.calls.length,
+    ])
+    voices.add(made[32].voice)
+    expect(voices.size).toBe(MAX_VOICES)
+    // Exactly one voice, the oldest (n0), left the count. Its release would end at 2.03, later than now plus
+    // GHOST_FADE_MS, so its fade is shortened to end at 2.015. Nobody else is touched.
+    expect(made[0].voice.stop).toHaveBeenLastCalledWith(2 + FADE_S)
+    const after = made.map(({ gain, voice }) => [
+      gain.linearRampToValueAtTime.mock.calls.length,
+      voice.stop.mock.calls.length,
+    ])
+    expect(after.slice(1)).toEqual(before.slice(1))
+    // Voice 34 steals n1 next: the count holds at 32 while every voice fades.
+    voices.add(fakeVoice('n33', 1).voice)
+    expect(voices.size).toBe(MAX_VOICES)
+    expect(made[1].voice.stop).toHaveBeenLastCalledWith(2 + FADE_S)
+  })
+
+  it('voice 33 steals the oldest voice even when it is fading, not the oldest active one', () => {
+    const { clock, voices, made } = full(2)
+    voices.release({ id: 'n0', time: 2 }) // fades 2 -> 2.03
+    clock.now = 2.005
+    voices.add(made[32].voice)
+    expect(made[1].voice.stop).not.toHaveBeenCalled()
+    // Shortened, never restarted: the ramp starts from the value the release has reached (5/6 of the level
+    // after 5 of its 30 ms), not from the full level.
+    const { gain, voice } = made[0]
+    const [held, at] = gain.setValueAtTime.mock.lastCall ?? []
+    expect(held).toBeCloseTo(voice.level * (5 / 6))
+    expect(at).toBe(2.005)
+    expect(gain.linearRampToValueAtTime).toHaveBeenLastCalledWith(0, 2.005 + FADE_S)
+    expect(voice.stop).toHaveBeenLastCalledWith(2.005 + FADE_S)
+    expect(2.005 + FADE_S).toBeLessThan(2.03)
+  })
+
+  it('a steal never lengthens a fade that already ends sooner than GHOST_FADE_MS from now', () => {
+    const { clock, voices, made } = full(2)
+    voices.release({ id: 'n0', time: 2 }) // fades 2 -> 2.03
+    clock.now = 2.02
+    voices.add(made[32].voice)
+    const { gain, voice } = made[0]
+    expect(gain.linearRampToValueAtTime).toHaveBeenCalledTimes(1)
+    expect(voice.stop).toHaveBeenCalledTimes(1)
+    expect(voice.stop).toHaveBeenCalledWith(2.03)
+    expect(made[1].voice.stop).not.toHaveBeenCalled()
+    expect(voices.size).toBe(MAX_VOICES)
+  })
+
+  it('a fading voice leaves the count on onended (remove) or at its scheduled stop; clear drops fading voices', () => {
+    const { clock, voices, made } = full(2)
+    voices.release({ id: 'n0', time: 2 }) // stop at 2.03
+    voices.cancel({ id: 'n1', time: 2 }) // stop at 2.015
+    expect(voices.size).toBe(MAX_VOICES)
+    voices.remove('n0') // its source onended
+    expect(voices.size).toBe(MAX_VOICES - 1)
+    clock.now = 2.015 // n1 reached its scheduled stop, with no onended (the theremin has none)
+    expect(voices.size).toBe(MAX_VOICES - 2)
+    // Two free places: two new voices steal nothing.
+    voices.add(made[32].voice)
+    voices.add(fakeVoice('n33', 1).voice)
+    expect(made.slice(2, 32).every(({ voice }) => voice.stop.mock.calls.length === 0)).toBe(true)
+    expect(voices.size).toBe(MAX_VOICES)
+
+    voices.release({ id: 'n2', time: 2.015 })
+    voices.clear()
+    expect(voices.size).toBe(0)
+  })
+
+  it('remove forgets a fading voice replaced under its id (theremin: next note removes the old id)', () => {
+    const { voices } = table(0)
+    const a = fakeVoice('t1', 0, 'theremin')
+    voices.add(a.voice)
+    voices.release({ id: 't1', time: 1 })
+    expect(voices.size).toBe(1)
+    voices.remove('t1')
+    voices.add(fakeVoice('t2', 2, 'theremin').voice)
+    expect(voices.size).toBe(1)
   })
 
   it('a voice without detune ignores bends', () => {
