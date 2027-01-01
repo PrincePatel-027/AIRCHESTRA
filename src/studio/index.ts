@@ -1,18 +1,12 @@
 import * as Tone from 'tone'
 
-import {
-  DEFAULT_BPM,
-  DEFAULT_KEY,
-  DEFAULT_LOOP_BARS,
-  DEFAULT_MIRROR_HANDS,
-  DEFAULT_SCALE,
-  DEFAULT_TIME_SIG,
-} from '../contracts/constants'
+import { bus } from '../contracts/bus'
 import type { CreateInstruments, InstrumentRack, Studio } from '../contracts/api'
-import type { Project, StorageStatus } from '../contracts/types'
 import { createClips } from './clips'
 import { exportAudio } from './export-audio'
 import { createPlayback } from './playback'
+import { createProjects } from './project'
+import { createStorage } from './storage'
 import { quantizeNotes } from './quantize'
 import { createRecorder } from './recorder'
 import { createTracks } from './tracks'
@@ -23,23 +17,21 @@ export function createStudio(
   ctx: AudioContext,
   sound: { rack: InstrumentRack; createInstruments: CreateInstruments },
 ): Studio {
-  // In memory only until TASKS L3.6 (storage, newProject, restore).
-  const project: { current: Project } = {
-    current: {
-      id: 'l0-stub',
-      name: 'Airchestra',
-      bpm: DEFAULT_BPM,
-      key: DEFAULT_KEY,
-      scale: DEFAULT_SCALE,
-      timeSig: DEFAULT_TIME_SIG,
-      loopBars: DEFAULT_LOOP_BARS,
-      mirrorHands: DEFAULT_MIRROR_HANDS,
-      tracks: [],
-      createdAt: 0,
-      updatedAt: 0,
-    },
-  }
-  const storageStatus: StorageStatus = { state: 'memory' }
+  const project = createProjects(createStorage(), (previous) => {
+    const wasPlaying = transport.getState().playing
+    transport.stop()
+    tracks.arm(null)
+    for (const old of previous.tracks) undo.clear(old.id)
+    // A running transport already published the new state when stopped.
+    if (!wasPlaying) bus.emit('transport:state', transport.getState())
+    bus.emit('project:changed', project.current)
+    const instruments = new Set(project.current.tracks.map((t) => t.instrument))
+    for (const instrument of instruments) {
+      // L2 reports per-instrument failures on sound:status.
+      void sound.rack.load([instrument]).catch(() => undefined)
+    }
+    for (const t of project.current.tracks) if (t.clip) void clips.prefetch(t.clip.audio)
+  })
   // Captured once, after main.ts called Tone.setContext(ctx) (TECH_SPEC 7.1).
   const clock: TransportClock = Tone.getTransport()
   const transport = createTransport({ ctx, clock, project })
@@ -132,11 +124,11 @@ export function createStudio(
       void clips.prefetch(clip.audio) // decode now, so the next loop cycle can play it
     },
     getProject: () => project.current,
-    getStorageStatus: () => storageStatus,
-    newProject() {},
-    loadProject: async () => undefined,
-    listProjects: async () => [],
-    deleteProject: async () => undefined,
+    getStorageStatus: () => project.status,
+    newProject: project.newProject,
+    loadProject: project.loadProject,
+    listProjects: project.listProjects,
+    deleteProject: project.deleteProject,
     setExportCanvas() {},
     exportAudio: (loops) =>
       exportAudio({

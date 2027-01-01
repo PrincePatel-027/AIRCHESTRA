@@ -13,12 +13,14 @@ import {
 } from '../contracts/constants'
 import type { Project, TransportState } from '../contracts/types'
 import { createStudio } from './index'
+import * as storage from './storage'
 
 // Every Tone entry point a studio module could use to reach a context, a clock or a node.
 // Reading any other export of this mock throws, so a top-level use of one fails the import.
 const tone = vi.hoisted(() => ({
   getTransport: vi.fn(),
   getContext: vi.fn(),
+  Offline: vi.fn(),
   setContext: vi.fn(),
   start: vi.fn(),
   now: vi.fn(),
@@ -91,6 +93,7 @@ beforeEach(() => {
 
 afterEach(() => {
   for (const off of unsubscribe) off()
+  vi.restoreAllMocks()
 })
 
 describe('createStudio', () => {
@@ -156,7 +159,7 @@ describe('createStudio', () => {
       mirrorHands: DEFAULT_MIRROR_HANDS,
       tracks: [],
     })
-    expect(h.studio.getStorageStatus()).toEqual({ state: 'memory' })
+    expect(h.studio.getStorageStatus()).toEqual({ state: 'opening' })
     expect(states).toHaveLength(0)
     expect(projects).toHaveLength(0)
   })
@@ -415,17 +418,23 @@ describe('createStudio', () => {
     h.studio.addNotes(h.id, [{ id: 'c', note: 64, velocity: 1, offset: 1.2, recordedOffset: 1.2 }])
     h.log.length = 0
 
-    h.studio.setBpm(120) // 0.5 s beat, 8 s loop. 1.4 s into 10 s: loopStart 4.5 - 0.14 x 8 = 3.38
-    // New grid: a 4.88, b 4.755, c 4.58. [now 4.5, scheduledUntil 4.65) holds only c.
-    expect(h.log).toEqual([`cancel loop:${h.id}:a:0 4.500`, `on loop:${h.id}:c:0:1 4.580`])
-    h.tick?.(4.75) // [4.65, 4.85): b at 4.755
-    h.tick?.(4.9) // [4.85, 5.0): a at 4.88; b's old note:off at 4.975 still ends it normally
-
-    expect(h.log.slice(2)).toEqual([
-      `on loop:${h.id}:b:0:1 4.755`,
-      `on loop:${h.id}:a:0:1 4.880`,
-      `off loop:${h.id}:b:0 4.975`, // a window emits its onsets, then the note:off events due in it
+    h.studio.setBpm(120) // 96/120 = 0.8 rescale; 8 s loop, loopStart 3.38
+    // Rescaled new-grid times: a 3.38 + 1.2 = 4.58; b 4.48; c 4.34. The re-anchor
+    // window [now 4.5, scheduledUntil 4.65) therefore holds only a.
+    expect(h.log).toEqual([`cancel loop:${h.id}:a:0 4.500`, `on loop:${h.id}:a:0:1 4.580`])
+    const rescaled = h.studio.getProject().tracks[0]?.notes ?? []
+    expect(rescaled.map((n) => [n.id, n.duration])).toEqual([
+      ['a', 0.4],
+      ['b', 0.4],
+      ['c', undefined],
     ])
+    expect(rescaled[0]?.offset).toBeCloseTo(1.2, 12)
+    expect(rescaled[1]?.offset).toBeCloseTo(1.1, 12)
+    expect(rescaled[2]?.offset).toBeCloseTo(0.96, 12)
+    h.tick?.(4.75) // [4.65, 4.85): no onset; b and c are before now on the new grid
+    h.tick?.(4.9) // [4.85, 5.0): old b off 4.975, new a off 4.98
+
+    expect(h.log.slice(2)).toEqual([`off loop:${h.id}:b:0 4.975`, `off loop:${h.id}:a:0:1 4.980`])
   })
 
   it('keeps an emptied late-cancelled take from swallowing an undo of an older take', () => {
@@ -493,29 +502,98 @@ describe('createStudio', () => {
     await vi.waitFor(() => expect(h.raw.decodeAudioData).toHaveBeenCalledTimes(2))
   })
 
-  it('keeps the L0 stubs for TASKS L3.6 and L3.8 and does not touch the rack', async () => {
-    const h = makeStudio()
-    const track = h.studio.addTrack('keys')
-    if (!track) throw new Error('addTrack returned null below MAX_TRACKS')
-    states = []
-    projects = []
+  it('rescales stored notes, raw timing and bends but leaves vocal audio in seconds', () => {
+    const { studio: s } = makeStudio()
+    s.setBpm(120)
+    const keys = s.addTrack('keys')!
+    const vocal = s.addTrack('vocal')!
+    const clip = { audio: new Blob(['sample']), offset: 0.4, duration: 1 }
+    s.setClip(vocal.id, clip, clip)
+    s.addNotes(keys.id, [
+      {
+        id: 'a',
+        note: 60,
+        velocity: 1,
+        offset: 0.25,
+        recordedOffset: 0.3,
+        duration: 0.5,
+        bends: [{ at: 0.125, semitones: 1 }],
+      },
+    ])
+    const before = s.getProject()
+    s.setBpm(60)
+    expect(s.getProject().tracks[0].notes[0]).toMatchObject({
+      offset: 0.5,
+      recordedOffset: 0.6,
+      duration: 1,
+      bends: [{ at: 0.25, semitones: 1 }],
+    })
+    expect(before.tracks[0].notes[0].duration).toBe(0.5)
+    expect(s.getProject().tracks[1]).toMatchObject({ clip, rawClip: clip })
+  })
 
-    h.studio.newProject('Second')
-    h.studio.setExportCanvas({} as HTMLCanvasElement)
-    await expect(h.studio.loadProject('p')).resolves.toBeUndefined()
-    await expect(h.studio.listProjects()).resolves.toEqual([])
-    await expect(h.studio.deleteProject('p')).resolves.toBeUndefined()
-    await expect(h.studio.exportAudio(0)).rejects.toThrow(RangeError)
-    const webm = await h.studio.exportVideo(1)
+  it('switches sessions, clears arming and undo and isolates instrument failures', async () => {
+    const { studio: s, rack } = makeStudio()
+    const first = s.getProject().id
+    const keys = s.addTrack('keys')!
+    s.addTrack('tabla')
+    s.addTrack('keys')
+    s.armTrack(keys.id)
+    s.addNotes(keys.id, [{ id: 'take', note: 60, velocity: 1, offset: 0, recordedOffset: 0 }])
+    s.setRecording(true)
+    s.setMirrorHands(true)
+    s.newProject('Second')
+    expect(s.getTransport()).toMatchObject({ playing: false, recording: false, mirrorHands: false })
+    expect(s.getProject().tracks).toHaveLength(0)
+    const second = s.getProject().id
+    expect(await s.listProjects()).toHaveLength(2)
+    expect(s.getStorageStatus().state).toBe('memory')
+    rack.load.mockRejectedValueOnce(new Error('failed set'))
+    await s.loadProject(first)
+    expect(rack.load.mock.calls).toEqual([[['keys']], [['tabla']]])
+    expect(s.getTransport().mirrorHands).toBe(true)
+    s.undoLastTake(keys.id)
+    expect(s.getProject().tracks[0].notes).toHaveLength(1)
+    await s.deleteProject(second)
+    expect(await s.listProjects()).toHaveLength(1)
+    await expect(s.exportAudio(0)).rejects.toThrow(RangeError)
+    s.setExportCanvas({} as HTMLCanvasElement)
+    const video = await s.exportVideo(1)
+    expect([video.type, video.size]).toEqual(['video/webm', 0])
+  })
 
-    expect([webm.type, webm.size]).toEqual(['video/webm', 0])
-    expect(states).toHaveLength(0)
-    expect(projects).toHaveLength(0)
-    expect(h.studio.getTransport()).toMatchObject({ playing: false, recording: false })
-    expect(h.studio.getProject().tracks).toMatchObject([{ id: track.id, notes: [] }])
-    expect(h.createInstruments).not.toHaveBeenCalled()
-    for (const fn of Object.values(h.rack)) {
-      if (typeof fn === 'function') expect(fn).not.toHaveBeenCalled()
+  it.each(['memory', 'quota'])('exports the active unsaved notes in %s mode', async (state) => {
+    const db: storage.Database = {
+      get: async () => {
+        if (state === 'memory') throw new Error('denied')
+        return undefined
+      },
+      setMany: async () => {
+        throw new DOMException('disk full', 'QuotaExceededError')
+      },
+      keys: async () => [],
+      getMany: async () => [],
+      delMany: async () => undefined,
     }
+    const store = storage.createStorage(db)
+    vi.spyOn(storage, 'createStorage').mockReturnValueOnce(store)
+    const h = makeStudio()
+    const s = h.studio
+    await s.listProjects()
+    expect(s.getStorageStatus().state).toBe(state)
+    s.setLoopBars(1)
+    s.setBpm(120)
+    const t = s.addTrack('keys')!
+    s.addNotes(t.id, [{ id: 'x', note: 62, offset: 0.125, recordedOffset: 0.125, velocity: 0.8 }])
+    tone.Offline.mockImplementationOnce(async (cb) => {
+      await cb({ rawContext: {} })
+      const channel = new Float32Array(4 * 48000)
+      channel[6000] = 0.75
+      return { getChannelData: () => channel }
+    })
+    const file = await s.exportAudio(1)
+    expect(h.rack.noteOn).toHaveBeenCalledWith(expect.objectContaining({ note: 62, time: 0.125 }))
+    expect(new DataView(await file.arrayBuffer()).getInt16(44 + 6000 * 4, true)).toBe(24575)
+    expect(s.getProject().tracks[0].notes).toHaveLength(1)
   })
 })
