@@ -19,6 +19,7 @@
             /></svg
           >Airchestra <span>Learn</span>
         </div>
+        <a id="mode" href="?play=1">Play Along</a>
         <button id="sound" aria-pressed="true">Sound on</button>
       </header>
       <div class="meta"><span>Piano basics</span><span id="count"></span></div>
@@ -35,6 +36,24 @@
           Hear note
         </button>
       </section>
+      <section id="arrange" hidden aria-label="Play Along">
+        <label>Study<select id="song"></select></label>
+        <label
+          >Section<select id="part">
+            <option value="0">Full piece</option>
+            <option value="1">First half</option>
+            <option value="2">Second half</option>
+          </select></label
+        >
+        <label
+          >Tempo<select id="speed">
+            <option value="60">60 BPM</option>
+            <option value="84" selected>84 BPM</option>
+            <option value="112">112 BPM</option>
+          </select></label
+        >
+        <button id="demo">Listen</button><button id="play">Start</button>
+      </section>
       <div class="camera-tools">
         <button id="camera" disabled>Play by hand</button>
         <span role="status" id="tracking">No mic · MediaPipe may send diagnostics</span>
@@ -49,6 +68,7 @@
           <div class="screen"><b id="target"></b><span id="cue"></span></div>
           <div class="holes"></div>
         </div>
+        <div id="roll" hidden aria-hidden="true"></div>
         <div id="keys" role="group" aria-label="Piano keys"></div>
       </section>
       <footer>

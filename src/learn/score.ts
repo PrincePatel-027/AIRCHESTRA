@@ -1,0 +1,42 @@
+import { degreeToMidi } from '../contracts/instruments'
+
+// Original two-phrase exercises. Each entry is a C major scale degree, one per beat.
+export const pieces = [
+  { title: 'Paper Lanterns', degrees: [0, 2, 1, 2, 4, 3, 2, 0, 1, 3, 2, 4, 5, 4, 1, 0] },
+  { title: 'Night Ferry', degrees: [5, 2, 4, 2, 5, 6, 4, 2, 3, 1, 3, 5, 4, 2, 1, 0] },
+  { title: 'Kite Race', degrees: [2, 4, 7, 6, 4, 5, 3, 1, 2, 5, 7, 4, 6, 3, 1, 0] },
+]
+export function phrase(piece: (typeof pieces)[number], part: number) {
+  const notes = piece.degrees.map((d) => degreeToMidi('C', 'major', d))
+  return part === 0 ? notes : notes.slice((part - 1) * 8, part * 8)
+}
+
+export function attempt(notes: number[], start: number, bpm: number) {
+  const beat = 60 / bpm
+  const used = new Set<number>()
+  let pitch = 0,
+    timing = 0,
+    extras = 0
+  return {
+    beat,
+    start,
+    notes,
+    press(note: number, time: number) {
+      const position = (time - start) / beat
+      const i = Math.round(position)
+      if (i < 0 || i >= notes.length) return
+      if (used.has(i)) {
+        extras++
+        return 'Extra tap'
+      }
+      used.add(i)
+      const offset = (position - i) * beat
+      const accurate = Math.abs(offset) <= Math.min(0.15, beat * 0.22)
+      if (accurate) timing++
+      if (note !== notes[i]) return 'Wrong key'
+      pitch++
+      return accurate ? 'On beat' : offset < 0 ? 'Early' : 'Late'
+    },
+    result: () => ({ pitch, timing, total: notes.length, extras }),
+  }
+}

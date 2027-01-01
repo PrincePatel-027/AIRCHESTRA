@@ -130,3 +130,24 @@ it('a hard pause during a brief gap cancels the prediction immediately', () => {
   expect(l.state().step).toBe(0)
   input.dispose()
 })
+it('reports the confirmed crossing time for rhythm scoring, not the predicted onset', () => {
+  const times: (number | undefined)[] = []
+  const input = connectPractice(
+    (_, time) => times.push(time),
+    () => {},
+    expired,
+  )
+  frame(true)
+  bus.emit('note:on', strike)
+  bus.emit('hit:log', {
+    instrument: 'keys',
+    note: 60,
+    predict: true,
+    noteId: 'p',
+    outcome: 'hit',
+    confirmedTime: 1.03,
+  })
+  bus.emit('note:on', { ...strike, predicted: false, source: 'keyboard', id: 'key', time: 1.5 })
+  expect(times).toEqual([1.03, 1.5])
+  input.dispose()
+})
