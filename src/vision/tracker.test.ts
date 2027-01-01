@@ -234,3 +234,44 @@ it('keeps mirrored raw detections for opt-in replay while live gestures receive 
   expect(recorded[0].hands[1].landmarks[0].x).toBe(0.75)
   stop()
 })
+
+it('reports completed detections separately from presented video frames and preserves capture time', () => {
+  const video = new FakeVideoFrames()
+  const gap = vi.fn()
+  const finish: ((output: HandLandmarkerResult, ms: number) => void)[] = []
+  const stats = vi.fn(),
+    emit = vi.fn(),
+    record = vi.fn()
+  const stop = startVisionTracker({
+    video: video as unknown as HTMLVideoElement,
+    ctx: audioContext(),
+    landmarker: {
+      label: 'CPU',
+      submit: (_video, _ts, done) => finish.push(done),
+      discard: vi.fn(),
+      close: vi.fn(),
+    },
+    emitHandFrame: emit,
+    emitVisionStats: stats,
+    onRecordedFrame: record,
+    onTrackingGap: gap,
+    now: () => 0,
+  })
+  const initial = metadata(1300, { captureTime: 1200, presentedFrames: 9 })
+  video.fire(100, initial)
+  video.fire(200, metadata(1400, { captureTime: 1300, presentedFrames: 10 }))
+  finish[0](result(), 48)
+  video.fire(1000, metadata(2200, { captureTime: 2100, presentedFrames: 38 }))
+  expect(stats).toHaveBeenCalledWith(expect.objectContaining({ fps: 1, trackMs: 48 }), {
+    cameraFps: 30,
+    backend: 'CPU',
+  })
+  expect(gap).toHaveBeenCalledOnce()
+  expect(record).toHaveBeenCalledWith(
+    expect.objectContaining({ time: 10.2, timeSource: 'captureTime' }),
+    initial,
+  )
+  stop()
+  finish[1](result(), 50)
+  expect(emit).toHaveBeenCalledOnce()
+})

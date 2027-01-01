@@ -17,7 +17,7 @@ import { createLabChecks } from './checks'
 import { createTrackingReadout, type TrackingReadout } from './tracking'
 import { drawHands } from './overlay'
 import { BAND_HALF_HEIGHT, type FingerView } from '../gestures/keys'
-import { createHandLandmarker } from '../landmarker'
+import { createLiveLandmarker } from '../live'
 import { resolveInstrumentLayout } from '../layouts'
 import { TRACK_RESET_MS } from '../hands'
 import { startVisionTracker } from '../tracker'
@@ -888,7 +888,12 @@ button.onclick = async () => {
     if (token !== session) return
     get('intro').hidden = true
     status.textContent = 'Loading hand tracking…'
-    const model = await createHandLandmarker()
+    const model = await createLiveLandmarker((error) => {
+      if (token !== session) return
+      stop()
+      status.textContent = 'Hand tracking failed. Restart the camera.'
+      console.error(error)
+    })
     if (token !== session) {
       model.close()
       return
@@ -966,6 +971,12 @@ button.onclick = async () => {
       ctx,
       landmarker: model,
       predict: false,
+      onTrackingGap() {
+        resetGestures()
+        drawHands(g, [], undefined, instrument === 'keys' ? undefined : layout)
+        status.textContent = 'Waiting for fresh frames…'
+        get('hands').textContent = '—'
+      },
       emitHandFrame: (frame, tracks) => {
         if (track.muted || document.hidden) return
         const trackedFrame = { ...frame, tracks }
@@ -993,10 +1004,15 @@ button.onclick = async () => {
           calibrate()
         }
       },
-      emitVisionStats: (stats) => {
+      emitVisionStats: (stats, detail) => {
         get('timing').textContent = stats.trackMs.toFixed(1) + ' ms'
         get('slow').hidden = stats.fps > 1000 / TRACK_RESET_MS
-        get('fps').textContent = Math.round(stats.fps) + ' fps'
+        get('fps').textContent =
+          Math.round(stats.fps) +
+          ' fps · ' +
+          detail.backend +
+          ' · Camera ' +
+          Math.round(detail.cameraFps)
       },
     })
     button.textContent = 'Stop camera'
