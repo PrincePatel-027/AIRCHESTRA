@@ -36,6 +36,7 @@ function makeStudio() {
     currentTime: 3,
     destination: {},
     createGain: vi.fn(() => ({ gain: { value: 1 }, connect: vi.fn(), disconnect: vi.fn() })),
+    decodeAudioData: vi.fn(async (data: ArrayBuffer) => ({ duration: data.byteLength })),
     createOscillator: vi.fn(() => ({
       frequency: { value: 0 },
       connect: vi.fn(),
@@ -44,11 +45,15 @@ function makeStudio() {
     })),
   }
   const ctx = raw as unknown as AudioContext
+  const repeats: ((time: number) => void)[] = []
   const clock = {
     context: { rawContext: ctx },
     start: vi.fn(),
     stop: vi.fn(),
-    scheduleRepeat: vi.fn(() => 1),
+    scheduleRepeat: vi.fn((callback: (time: number) => void) => {
+      repeats.push(callback)
+      return 1
+    }),
     clear: vi.fn(),
   }
   tone.getTransport.mockReturnValue(clock)
@@ -67,7 +72,7 @@ function makeStudio() {
   } satisfies InstrumentRack
   const createInstruments = vi.fn(async () => rack)
   const studio = createStudio(ctx, { rack, createInstruments })
-  return { raw, ctx, clock, rack, createInstruments, studio }
+  return { raw, ctx, clock, rack, createInstruments, studio, repeats }
 }
 
 let states: TransportState[] = []
@@ -307,15 +312,63 @@ describe('createStudio', () => {
     expect(projects).toHaveLength(2)
   })
 
+  it('plays the stored notes each cycle through the transport windows, honouring mute and volume', () => {
+    const h = makeStudio()
+    const ons: { id: string; time: number; gain?: number; source: string }[] = []
+    unsubscribe.push(bus.on('note:on', (e) => ons.push(e)))
+    const track = h.studio.addTrack('keys')
+    if (!track) throw new Error('addTrack returned null below MAX_TRACKS')
+    // 96 bpm: a beat is 0.625 s, the 4-bar loop is 10 s. play() at ctx time 3 starts at 3.1.
+    h.studio.addNotes(track.id, [
+      { id: 'a', note: 60, velocity: 1, offset: 1.5, recordedOffset: 1.5 },
+    ])
+    h.studio.setVolume(track.id, 0.5)
+    h.studio.play()
+    const [tick] = h.repeats
+
+    tick?.(4.4) // window [3.1, 4.5): the note is at 3.1 + 1.5 = 4.6, not yet
+    tick?.(4.55) // window [4.5, 4.65): it is
+    h.studio.setMuted(track.id, true)
+    tick?.(14.55) // window [4.65, 14.65) holds the cycle-1 note at 14.6, but the track is muted
+    h.studio.setMuted(track.id, false)
+    h.studio.setVolume(track.id, 1)
+    tick?.(24.55) // window [14.65, 24.65) holds the cycle-2 note at 24.6
+
+    expect(ons.map((e) => [e.id, e.gain, e.source])).toEqual([
+      [`loop:${track.id}:a:0`, 0.5, 'loop'],
+      [`loop:${track.id}:a:2`, 1, 'loop'],
+    ])
+    expect(ons[0]?.time).toBeCloseTo(4.6, 9)
+    expect(ons[1]?.time).toBeCloseTo(24.6, 9)
+  })
+
+  it('stores a vocal clip, keeps the raw take when none is passed, and decodes it once', async () => {
+    const h = makeStudio()
+    const vocal = h.studio.addTrack('vocal')
+    const keys = h.studio.addTrack('keys')
+    if (!vocal || !keys) throw new Error('addTrack returned null below MAX_TRACKS')
+    const blob = (size: number) => new Blob([new Uint8Array(size)], { type: 'audio/wav' })
+    const raw = { audio: blob(4), offset: 0, duration: 1 }
+    const corrected = { audio: blob(6), offset: 0, duration: 1 }
+    projects = []
+
+    h.studio.setClip(vocal.id, raw, raw)
+    h.studio.setClip(vocal.id, corrected) // pitch correction returns a new clip; the raw take stays
+
+    expect(projects).toHaveLength(2)
+    expect(h.studio.getProject().tracks[0]).toMatchObject({ clip: corrected, rawClip: raw })
+    expect(() => h.studio.setClip(keys.id, raw)).toThrow('only a vocal track')
+    expect(() => h.studio.setClip('missing', raw)).toThrow('no track with id missing')
+    await vi.waitFor(() => expect(h.raw.decodeAudioData).toHaveBeenCalledTimes(2))
+  })
+
   it('keeps the L0 stubs for TASKS L3.6-L3.8 and does not touch the rack', async () => {
     const h = makeStudio()
     const track = h.studio.addTrack('keys')
     if (!track) throw new Error('addTrack returned null below MAX_TRACKS')
     states = []
     projects = []
-    const clip = { audio: new Blob([], { type: 'audio/wav' }), offset: 0, duration: 1 }
 
-    h.studio.setClip(track.id, clip, clip)
     h.studio.newProject('Second')
     h.studio.setExportCanvas({} as HTMLCanvasElement)
     await expect(h.studio.loadProject('p')).resolves.toBeUndefined()

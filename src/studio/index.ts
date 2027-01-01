@@ -10,6 +10,8 @@ import {
 } from '../contracts/constants'
 import type { CreateInstruments, InstrumentRack, Studio } from '../contracts/api'
 import type { Project, StorageStatus } from '../contracts/types'
+import { createClips } from './clips'
+import { createPlayback } from './playback'
 import { quantizeNotes } from './quantize'
 import { createRecorder } from './recorder'
 import { createTracks } from './tracks'
@@ -20,7 +22,7 @@ export function createStudio(
   ctx: AudioContext,
   sound: { rack: InstrumentRack; createInstruments: CreateInstruments },
 ): Studio {
-  void sound // L3.4-L3.8
+  void sound.createInstruments // export is TASKS L3.7
   // In memory only until TASKS L3.6 (storage, newProject, restore).
   const project: { current: Project } = {
     current: {
@@ -44,7 +46,15 @@ export function createStudio(
   const tracks = createTracks({ project, newId: () => crypto.randomUUID() })
   const undo = createUndo()
   const recorder = createRecorder({ tracks, loop: () => transport.getState(), undo })
+  const clips = createClips(ctx)
+  const playback = createPlayback({
+    project,
+    loop: () => transport.getState(),
+    clips,
+    rack: sound.rack,
+  })
   transport.listen({
+    window: (from, to) => playback.window(from, to),
     recording: (on) => (on ? recorder.start() : recorder.finish()),
     // play() while recording goes back to position 0: the pass so far is one take, a new one starts
     restarted: () => {
@@ -102,7 +112,12 @@ export function createStudio(
       tracks.edit(trackId, (t) => ({ ...t, notes: [...t.notes, ...notes.map((n) => ({ ...n }))] }))
       undo.push(trackId, ids) // one addNotes call is one take
     },
-    setClip() {},
+    setClip(trackId, clip, rawClip) {
+      if (tracks.get(trackId).instrument !== 'vocal')
+        throw new Error('studio: only a vocal track holds a clip')
+      tracks.edit(trackId, (track) => ({ ...track, clip, rawClip: rawClip ?? track.rawClip }))
+      void clips.prefetch(clip.audio) // decode now, so the next loop cycle can play it
+    },
     getProject: () => project.current,
     getStorageStatus: () => storageStatus,
     newProject() {},
