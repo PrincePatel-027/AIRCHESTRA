@@ -216,7 +216,25 @@ export function createTransport(options: {
         throw new RangeError(`studio: bpm must be a positive number, got ${bpm}`)
       }
       const before = loopSeconds(project.current)
-      update({ bpm })
+      const ratio = project.current.bpm / bpm
+      // Stored musical times scale together. Vocal audio stays at its original time.
+      const tracks = project.current.tracks.map((track) =>
+        track.instrument === 'vocal'
+          ? track
+          : {
+              ...track,
+              notes: track.notes.map((note) => ({
+                ...note,
+                offset: note.offset * ratio,
+                recordedOffset: note.recordedOffset * ratio,
+                ...(note.duration === undefined ? {} : { duration: note.duration * ratio }),
+                ...(note.bends
+                  ? { bends: note.bends.map((b) => ({ ...b, at: b.at * ratio })) }
+                  : {}),
+              })),
+            },
+      )
+      update({ bpm, tracks })
       if (run) {
         // TECH_SPEC 9.3: keep the loop position at now. During the count-in (now < loopStart)
         // the rest of the count-in is stretched by the same ratio instead.
