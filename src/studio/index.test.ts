@@ -192,7 +192,96 @@ describe('createStudio', () => {
     expect(h.studio.addTrack('keys')).toBeNull()
   })
 
-  it('keeps the L0 stubs for TASKS L3.3-L3.8 and does not touch the rack', async () => {
+  it('records, overdubs and undoes one take at a time through the Studio', () => {
+    const h = makeStudio()
+    const track = h.studio.addTrack('keys')
+    if (!track) throw new Error('addTrack returned null below MAX_TRACKS')
+    h.studio.armTrack(track.id)
+    const notesOf = () => h.studio.getProject().tracks[0]?.notes.map((n) => n.id)
+    const keyOn = (id: string, time: number) =>
+      bus.emit('note:on', {
+        id,
+        instrument: 'keys',
+        note: 60,
+        velocity: 0.5,
+        time,
+        source: 'keyboard',
+      })
+    states = []
+
+    h.studio.setRecording(true) // stopped: it also starts playing; ctx time 3 + 0.1 start delay
+    expect(states).toHaveLength(1)
+    expect(states[0]).toMatchObject({ playing: true, recording: true, loopStart: 3.1 })
+    keyOn('a', 4.1) // loop time 4.1 - 3.1 = 1.0
+    keyOn('b', 4.6)
+    h.studio.setRecording(false)
+    keyOn('not-recorded', 5)
+    h.studio.setRecording(true)
+    keyOn('c', 5.1) // loop time 2.0
+    h.studio.setRecording(false)
+    expect(notesOf()).toEqual(['a', 'b', 'c'])
+    expect(h.studio.getProject().tracks[0]?.notes.map((n) => n.offset)).toEqual([1, 1.5, 2])
+
+    projects = []
+    h.studio.undoLastTake(track.id)
+    expect(notesOf()).toEqual(['a', 'b'])
+    expect(projects).toHaveLength(1)
+    h.studio.undoLastTake(track.id)
+    expect(notesOf()).toEqual([])
+    h.studio.undoLastTake(track.id) // nothing left: no event
+    expect(projects).toHaveLength(2)
+    expect(() => h.studio.undoLastTake('missing')).toThrow('no track with id missing')
+  })
+
+  it('stops recording when the transport stops, and stop ends the take', () => {
+    const h = makeStudio()
+    const track = h.studio.addTrack('keys')
+    if (!track) throw new Error('addTrack returned null below MAX_TRACKS')
+    h.studio.armTrack(track.id)
+    h.studio.setRecording(true)
+    bus.emit('note:on', {
+      id: 'a',
+      instrument: 'keys',
+      note: 60,
+      velocity: 0.5,
+      time: 4,
+      source: 'gesture',
+    })
+
+    h.studio.stop()
+
+    expect(h.studio.getTransport()).toMatchObject({ playing: false, recording: false })
+    h.studio.undoLastTake(track.id)
+    expect(h.studio.getProject().tracks[0]?.notes).toEqual([])
+  })
+
+  it('adds notes as one take and rejects a vocal track or repeated ids', () => {
+    const h = makeStudio()
+    const keys = h.studio.addTrack('keys')
+    const vocal = h.studio.addTrack('vocal')
+    if (!keys || !vocal) throw new Error('addTrack returned null below MAX_TRACKS')
+    const note = (id: string, offset: number) => ({
+      id,
+      note: 60,
+      velocity: 1,
+      offset,
+      recordedOffset: offset,
+    })
+    projects = []
+
+    h.studio.addNotes(keys.id, [note('h1', 0), note('h2', 0.5)])
+    h.studio.addNotes(keys.id, [])
+
+    expect(projects).toHaveLength(1)
+    expect(h.studio.getProject().tracks[0]?.notes.map((n) => n.id)).toEqual(['h1', 'h2'])
+    expect(() => h.studio.addNotes(keys.id, [note('h1', 1)])).toThrow('unique')
+    expect(() => h.studio.addNotes(keys.id, [note('x', 1), note('x', 2)])).toThrow('unique')
+    expect(() => h.studio.addNotes(vocal.id, [note('v', 0)])).toThrow('holds a clip')
+    h.studio.undoLastTake(keys.id)
+    expect(h.studio.getProject().tracks[0]?.notes).toEqual([])
+  })
+
+  it('keeps the L0 stubs for TASKS L3.6-L3.8 and does not touch the rack', async () => {
     const h = makeStudio()
     const track = h.studio.addTrack('keys')
     if (!track) throw new Error('addTrack returned null below MAX_TRACKS')
@@ -200,10 +289,7 @@ describe('createStudio', () => {
     projects = []
     const clip = { audio: new Blob([], { type: 'audio/wav' }), offset: 0, duration: 1 }
 
-    h.studio.setRecording(true)
-    h.studio.undoLastTake(track.id)
     h.studio.quantize(track.id, 1)
-    h.studio.addNotes(track.id, [{ id: 'n1', note: 60, velocity: 1, offset: 0, recordedOffset: 0 }])
     h.studio.setClip(track.id, clip, clip)
     h.studio.newProject('Second')
     h.studio.setExportCanvas({} as HTMLCanvasElement)

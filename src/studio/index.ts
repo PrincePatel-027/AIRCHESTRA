@@ -10,8 +10,10 @@ import {
 } from '../contracts/constants'
 import type { CreateInstruments, InstrumentRack, Studio } from '../contracts/api'
 import type { Project, StorageStatus } from '../contracts/types'
+import { createRecorder } from './recorder'
 import { createTracks } from './tracks'
 import { createTransport, type TransportClock } from './transport'
+import { createUndo } from './undo'
 
 export function createStudio(
   ctx: AudioContext,
@@ -39,11 +41,22 @@ export function createStudio(
   const clock: TransportClock = Tone.getTransport()
   const transport = createTransport({ ctx, clock, project })
   const tracks = createTracks({ project, newId: () => crypto.randomUUID() })
+  const undo = createUndo()
+  const recorder = createRecorder({ tracks, loop: () => transport.getState(), undo })
+  transport.listen({
+    recording: (on) => (on ? recorder.start() : recorder.finish()),
+    // play() while recording goes back to position 0: the pass so far is one take, a new one starts
+    restarted: () => {
+      if (!transport.getState().recording) return
+      recorder.finish()
+      recorder.start()
+    },
+  })
 
   return {
     play: () => transport.play(),
     stop: () => transport.stop(),
-    setRecording() {},
+    setRecording: (on) => transport.setRecording(on),
     setMetronome: (on) => transport.setMetronome(on),
     setBpm: (bpm) => transport.setBpm(bpm),
     setTimeSig: (timeSig) => transport.setTimeSig(timeSig),
@@ -52,14 +65,38 @@ export function createStudio(
     setMirrorHands: (on) => transport.setMirrorHands(on),
     getTransport: () => transport.getState(),
     addTrack: (instrument, name) => tracks.add(instrument, name),
-    removeTrack: (trackId) => tracks.remove(trackId),
+    removeTrack: (trackId) => {
+      tracks.remove(trackId)
+      undo.clear(trackId)
+    },
     renameTrack: (trackId, name) => tracks.rename(trackId, name),
     setMuted: (trackId, muted) => tracks.setMuted(trackId, muted),
     setVolume: (trackId, volume) => tracks.setVolume(trackId, volume),
     armTrack: (trackId) => tracks.arm(trackId),
-    undoLastTake() {},
+    undoLastTake(trackId) {
+      tracks.get(trackId)
+      const ids = undo.pop(trackId)
+      if (!ids) return
+      const removed = new Set(ids)
+      tracks.edit(trackId, (track) => ({
+        ...track,
+        notes: track.notes.filter((note) => !removed.has(note.id)),
+      }))
+    },
     quantize() {},
-    addNotes() {},
+    addNotes(trackId, notes) {
+      const track = tracks.get(trackId)
+      if (track.instrument === 'vocal')
+        throw new Error('studio: a vocal track holds a clip, not notes')
+      const ids = notes.map((note) => note.id)
+      const known = new Set(track.notes.map((note) => note.id))
+      if (new Set(ids).size !== ids.length || ids.some((id) => known.has(id))) {
+        throw new Error('studio: addNotes needs note ids that are unique on the track')
+      }
+      if (notes.length === 0) return
+      tracks.edit(trackId, (t) => ({ ...t, notes: [...t.notes, ...notes.map((n) => ({ ...n }))] }))
+      undo.push(trackId, ids) // one addNotes call is one take
+    },
     setClip() {},
     getProject: () => project.current,
     getStorageStatus: () => storageStatus,
