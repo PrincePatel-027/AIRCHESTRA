@@ -1,4 +1,5 @@
 import { mountAlong } from './along'
+import { letter, cueFor } from './keys'
 import { connectPractice } from './input'
 import { camera } from './camera'
 import { lessons, noteName, practice } from './practice'
@@ -8,6 +9,9 @@ let index = 0
 let lesson = practice(lessons[0])
 let sound = true
 let audio: AudioContext | undefined
+export function practiceContext() {
+  return (audio ??= new AudioContext())
+}
 const keys = el('#keys')
 const nav = el('nav')
 const passed = new Set<number>()
@@ -56,6 +60,9 @@ let view: ReturnType<typeof camera> | undefined
 let input: ReturnType<typeof connectPractice>
 let along: ReturnType<typeof mountAlong> | undefined
 function grade(midi: number, time?: number) {
+  keys
+    .querySelector(`[data-midi="${midi}"]`)
+    ?.animate([{ background: '#97e1c2', translate: '0 2px' }, {}], { duration: 200 })
   if (along) {
     if (along.press(midi, time)) void hear(midi)
     return
@@ -66,6 +73,13 @@ function grade(midi: number, time?: number) {
   if (lesson.press(midi).completed) passed.add(index)
   render()
   if (lesson.state().completed) next.focus({ preventScroll: true })
+}
+export function keyboardOnly() {
+  input = connectPractice(
+    grade,
+    () => {},
+    () => true,
+  )
 }
 export function enableCamera(
   start: Parameters<typeof camera>[0],
@@ -80,6 +94,7 @@ export function enableCamera(
       },
       expired,
     )
+  input?.dispose()
   input = connect()
   // L1's development overlay attaches to the same video host as in the app.
   el('[data-video]').id = 'app'
@@ -107,6 +122,12 @@ for (let midi = 60; midi <= 72; midi++) {
   key.dataset.midi = String(midi)
   key.setAttribute('aria-label', name.replace('♯', ' sharp '))
   key.textContent = sharp ? '' : name
+  if (!sharp) {
+    const cap = document.createElement('kbd')
+    cap.textContent = letter(midi)
+    key.append(cap)
+    key.setAttribute('aria-keyshortcuts', letter(midi))
+  }
   key.onclick = () => grade(midi)
   key.onkeydown = (e) => {
     if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault()
@@ -163,14 +184,14 @@ function render() {
     )
     key.disabled = completed
   }
-  el('#target').textContent = target === undefined ? '✓' : noteName(target)
+  el('#target').textContent = target === undefined ? '✓' : cueFor(target)
   el('#cue').textContent = completed ? 'Complete' : `Play · ${step + 1} of ${exercise.notes.length}`
   el('#feedback').textContent = completed
     ? `${passed.size} of ${lessons.length} lessons complete.`
     : hint ||
       (live
-        ? `Flick your index finger down quickly through ${noteName(target!)}.`
-        : `Tap the marked key, ${noteName(target!)}. Take your time.`)
+        ? `Tap your index finger down through ${noteName(target!)}.`
+        : `Press ${letter(target!)} on your keyboard or tap ${noteName(target!)}.`)
   listen.hidden = completed
   next.hidden = !completed
   next.textContent = allDone ? 'Start again ↺' : 'Next lesson →'

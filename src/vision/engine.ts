@@ -17,6 +17,7 @@ import { createPredictor } from './predictor'
 import { createHandSmoother } from './smoothing'
 
 export interface VisionEngineOptions {
+  practiceKeys?: boolean
   predict: boolean
   now(): number
   id(): string
@@ -40,7 +41,8 @@ export interface VisionEngine {
 export function createVisionEngine(options: VisionEngineOptions): VisionEngine {
   const identities = createHandIdentityTracker()
   const smoother = createHandSmoother()
-  const crossing = createCrossingDetector()
+  // Only the isolated Learn octave accepts gentler reactive taps. Predictions keep the normal threshold.
+  const crossing = createCrossingDetector(options.practiceKeys ? 0.3 : undefined)
   const layouts = options.layoutResolver ?? createLayoutResolver(undefined, clearGestures)
   const keys = options.experimentalKeys
     ? createKeysGesture(options, options.experimentalKeys)

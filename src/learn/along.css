@@ -147,3 +147,60 @@
     height: 134px;
   }
 }
+
+#keys button.white {
+  flex-direction: column-reverse;
+  align-items: center;
+  justify-content: flex-start;
+  padding-bottom: 12px;
+  gap: 4px;
+}
+.white kbd {
+  font: 700 clamp(16px, 2.1vw, 26px)/1 monospace;
+  color: var(--ink);
+}
+#keys .white.target:before {
+  display: none;
+}
+#keys button.white:active {
+  background: #97e1c2;
+  transform: translateY(2px);
+}
+#roll span {
+  font-size: 16px;
+}
+@media (max-width: 799px) {
+  .screen b {
+    font-size: 18px;
+  }
+  #keys button.white {
+    font-size: 11px;
+  }
+}
+.along #keys button.black {
+  height: 45%;
+}
+.along #keys button.white {
+  font-size: 12px;
+  gap: 2px;
+}
+.along .white kbd {
+  font-size: 19px;
+}
+#reach {
+  font: inherit;
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid #24232260;
+  border-radius: 8px;
+  padding: 6px;
+}
+@media (max-width: 550px) {
+  .camera-tools {
+    flex-wrap: wrap;
+    gap: 4px 12px;
+  }
+  #tracking {
+    font-size: 12px;
+  }
+}

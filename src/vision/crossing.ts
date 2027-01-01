@@ -33,7 +33,7 @@ export interface CrossingDetector {
 export const velocity = (speed: number): Velocity =>
   0.1 + 0.9 * Math.max(0, Math.min(1, (speed - CROSSING_SPEED_FLOOR) / (3 - CROSSING_SPEED_FLOOR)))
 
-export function createCrossingDetector(): CrossingDetector {
+export function createCrossingDetector(minSpeed = CROSSING_SPEED_FLOOR): CrossingDetector {
   const identities = createHandIdentityTracker()
   const states = new Map<string, CrossingState>()
 
@@ -77,7 +77,7 @@ export function createCrossingDetector(): CrossingDetector {
                 const crossingX = previous.x + ratio * (point.x - previous.x)
                 const elapsed = frame.time - previous.time
                 const speed = Math.abs(point.y - previous.y) / elapsed
-                if (crossingX >= line.x0 && crossingX < line.x1 && speed >= CROSSING_SPEED_FLOOR) {
+                if (crossingX >= line.x0 && crossingX < line.x1 && speed >= minSpeed) {
                   events.push({
                     handId: id,
                     handedness: hand.handedness,
