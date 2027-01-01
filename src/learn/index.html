@@ -35,6 +35,14 @@
           Hear note
         </button>
       </section>
+      <div class="camera-tools">
+        <button id="camera">Play by hand</button>
+        <span role="status" id="tracking">No mic · MediaPipe may send diagnostics</span>
+      </div>
+      <div id="stage" hidden>
+        <div data-video><video data-camera-preview muted playsinline></video></div>
+        <div id="lanes" aria-hidden="true"></div>
+      </div>
       <section class="instrument" aria-label="Practice piano">
         <div class="panel">
           <div class="holes"></div>
@@ -51,6 +59,6 @@
         </div>
       </footer>
     </main>
-    <script type="module" src="./preview.ts"></script>
+    <script type="module" src="../learn-host.ts"></script>
   </body>
 </html>

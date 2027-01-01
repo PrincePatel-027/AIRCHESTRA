@@ -1,4 +1,5 @@
-// Standalone preview only. No device access, production bus writes or keyboard shortcuts.
+import { connectPractice } from './input'
+import { camera } from './camera'
 import { lessons, noteName, practice } from './practice'
 const el = <T extends HTMLElement = HTMLElement>(selector: string) =>
   document.querySelector<T>(selector)!
@@ -50,6 +51,33 @@ function silence() {
   }
 }
 
+let view: ReturnType<typeof camera> | undefined
+function connect() {
+  return connectPractice(grade, (visible) => view?.tracking(visible))
+}
+let input = connect()
+function grade(midi: number) {
+  if (lesson.state().completed) return
+  input.reset()
+  void hear(midi)
+  if (lesson.press(midi).completed) passed.add(index)
+  render()
+  if (lesson.state().completed) next.focus({ preventScroll: true })
+}
+export function enableCamera(start: Parameters<typeof camera>[0]) {
+  // L1's development overlay attaches to the same video host as in the app.
+  el('[data-video]').id = 'app'
+  view = camera(
+    start,
+    () => (audio ??= new AudioContext()),
+    () => input.pause(),
+    () => {
+      input.dispose()
+      input = connect()
+    },
+  )
+  view.mark(lesson.state().target)
+}
 let whites = 0
 for (let midi = 60; midi <= 72; midi++) {
   const name = noteName(midi)
@@ -61,19 +89,14 @@ for (let midi = 60; midi <= 72; midi++) {
   key.dataset.midi = String(midi)
   key.setAttribute('aria-label', name.replace('♯', ' sharp '))
   key.textContent = sharp ? '' : name
-  key.onclick = () => {
-    if (lesson.state().completed) return
-    void hear(midi)
-    if (lesson.press(midi).completed) passed.add(index)
-    render()
-    if (lesson.state().completed) next.focus({ preventScroll: true })
-  }
+  key.onclick = () => grade(midi)
   key.onkeydown = (e) => {
     if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault()
   }
   keys.append(key)
 }
 function choose(i: number) {
+  input.reset()
   silence()
   index = i
   lesson = practice(lessons[i])
@@ -89,6 +112,7 @@ lessons.forEach(({ title }, i) => {
 function render() {
   const exercise = lessons[index]
   const { target, step, completed, hint, wrongKeys } = lesson.state()
+  view?.mark(target)
   const allDone = completed && passed.size === lessons.length
   Array.from(nav.children).forEach((b, i) => {
     b.setAttribute('aria-current', index === i ? 'step' : 'false')
