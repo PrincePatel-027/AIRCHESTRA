@@ -19,11 +19,12 @@ export interface StudioPlayback {
 }
 
 /** An emitted loop note. `offTime` is its note:off, held back until the window it falls in so
- *  the rack still knows the voice until then; absent for a one-shot. */
+ *  the rack still knows the voice until then. A one-shot has none, and `forgetAt` instead. */
 interface Emitted {
   trackId: string
   onTime: Seconds
   offTime?: Seconds
+  forgetAt?: Seconds
 }
 
 /** TASKS L3.4 / TECH_SPEC 9.3: apart from the export, the only place loop time becomes context
@@ -62,6 +63,12 @@ export function createPlayback(options: {
     }
     const entry: Emitted = { trackId: track.id, onTime: time }
     if (note.duration !== undefined) entry.offTime = time + note.duration
+    // shortcut: a one-shot's voice rings until its sample ends (L2 keeps it in its table until
+    // then) and the rack gives no completion signal, so its id is kept for one loop cycle after
+    // the onset, for mute, removeTrack and stop to send it note:off. A sample longer than the
+    // loop rings on past that; keep it longer if a real sample does. At most two cycles of each
+    // one-shot are kept at once, so the record stays bounded.
+    else entry.forgetAt = time + loop().loopDuration
     emitted.set(id, entry)
   }
 
@@ -100,13 +107,13 @@ export function createPlayback(options: {
     }
   }
 
-  // Sends each note:off due before `to` and forgets one-shots that have sounded, so the record
-  // holds only notes still pending or sounding with a note:off to come.
+  // Sends each note:off due before `to` and forgets one-shots one loop cycle after their onset,
+  // so the record holds only notes pending, sounding, or one-shots that may still ring.
   const settle = (to: Seconds) => {
     const t = now()
     for (const [id, entry] of emitted) {
       if (entry.offTime === undefined) {
-        if (entry.onTime < t) emitted.delete(id) // a one-shot plays its sample out on its own
+        if (entry.forgetAt !== undefined && entry.forgetAt <= t) emitted.delete(id)
       } else if (entry.offTime < to) {
         bus.emit('note:off', { id, time: entry.offTime })
         emitted.delete(id)
@@ -115,13 +122,13 @@ export function createPlayback(options: {
   }
 
   // Not sounded yet (onTime >= now): note:cancel, which the rack turns into silence (CONTRACTS
-  // bus table). Sounding with a note:off to come: note:off now. A sounded one-shot: nothing.
+  // bus table). Sounded, with or without a duration: note:off now; for a hit whose sample has
+  // already ended the rack has dropped the voice and ignores it.
   const stop = (keep: (id: string, entry: Emitted) => boolean) => {
     const t = now()
     for (const [id, entry] of emitted) {
       if (keep(id, entry)) continue
-      if (entry.onTime >= t) bus.emit('note:cancel', { id, time: t })
-      else if (entry.offTime !== undefined) bus.emit('note:off', { id, time: t })
+      bus.emit(entry.onTime >= t ? 'note:cancel' : 'note:off', { id, time: t })
       emitted.delete(id)
     }
   }

@@ -379,6 +379,19 @@ describe('createStudio', () => {
     expect(h.log.slice(2)).toEqual([`off loop:${h.id}:b:0 4.500`, `cancel loop:${h.id}:a:0 4.500`])
   })
 
+  it('on removeTrack releases a one-shot that has sounded with note:off, never note:cancel', () => {
+    const h = playTwoNotes()
+    // c: a one-shot at offset 0.5 -> 3.6, played by the next window after it is added.
+    h.studio.addNotes(h.id, [{ id: 'c', note: 64, velocity: 1, offset: 0.5, recordedOffset: 0.5 }])
+    h.tick?.(13.6) // window [4.65, 13.7): cycle 1 of c at 13.6, of b at 14.475 not yet
+    h.raw.currentTime = 13.65 // c:1 sounded 0.05 s ago; a:0 and b:0 ended by their note:off
+    h.log.length = 0
+
+    h.studio.removeTrack(h.id)
+
+    expect(h.log).toEqual([`off loop:${h.id}:c:1 13.650`])
+  })
+
   it('on restart and on stop cancels pending and releases sounding loop notes, then adds nothing', () => {
     const h = playTwoNotes()
 

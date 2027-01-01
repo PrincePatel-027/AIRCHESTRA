@@ -350,9 +350,45 @@ describe('playback: cancelling its own loop notes', () => {
     expect(offs.map(at)).toEqual([['loop:t1:a:0', 13.5]]) // the sounding note ends normally
   })
 
+  it('(6) releases a sounded one-shot with note:off on mute and stop, and forgets it one cycle on', () => {
+    // A one-shot has no note:off of its own, but L2 keeps its voice until the sample ends.
+    const h = makeHarness([track('t1', { notes: [note('hit', 1)] })])
+    h.run(12, 13.125) // onset 12 + 1 = 13 in the last window [13, 13.125), run at now 12.875
+
+    h.clock.now = 13.5 // sounded 0.5 s ago
+    h.setTrack('t1', { muted: true })
+    h.playback.silence('t1')
+    expect(offs.map(at)).toEqual([['loop:t1:hit:0', 13.5]]) // note:off, never note:cancel
+    expect(cancels).toEqual([])
+    expect(h.playback.size).toBe(0)
+
+    h.setTrack('t1', { muted: false })
+    h.run(16, 17.125) // cycle 1 onset at 17
+    h.clock.now = 17.25
+    h.playback.stopAll()
+    expect(offs.map(at)).toEqual([
+      ['loop:t1:hit:0', 13.5],
+      ['loop:t1:hit:1', 17.25],
+    ])
+
+    // Kept for one loop cycle (4 s) after its onset: cycle 2's onset 21 is kept until 21 + 4 = 25.
+    // The last window of run(21, 25) runs at now 24.75 and keeps it; run(25, 25.25) ends with a
+    // window at now 25, which forgets it, so a later mute sends it nothing.
+    h.run(21, 25)
+    expect(h.playback.size).toBe(1)
+    // Cycle 3's onset is also at 25: mute without silence() so that window emits no new id.
+    h.setTrack('t1', { muted: true })
+    h.run(25, 25.25)
+    expect(h.playback.size).toBe(0)
+    h.playback.silence('t1')
+    expect(offs).toHaveLength(2)
+    expect(cancels).toEqual([])
+  })
+
   it('(5) keeps the record of emitted ids bounded over many cycles, mutes, re-anchors and stops', () => {
-    // n1 sounds 0.5 s, n2 is a one-shot, n3 (5 s) outlives its 4 s cycle. At most: one n1, two
-    // overlapping n3 and one pending n2 = 4 ids; one-shots are forgotten once they have sounded.
+    // n1 sounds 0.5 s, n2 is a one-shot kept for one 4 s cycle after its onset, n3 (5 s) outlives
+    // its cycle. Upper bound: one n1, two overlapping n3 and two n2 (the last cycle's, still
+    // kept, and this cycle's) = 5 ids.
     const h = makeHarness([
       track('t1', {
         notes: [note('n1', 0, { duration: 0.5 }), note('n2', 2), note('n3', 3, { duration: 5 })],
@@ -372,10 +408,26 @@ describe('playback: cancelling its own loop notes', () => {
       largest = Math.max(largest, h.playback.size)
     })
 
-    // 50 cycles x 3 notes = 150 onsets; muted every other 29-window span, so about half play.
-    expect(ons.length).toBeGreaterThan(60)
-    expect(ons.length).toBeLessThan(90)
-    expect(largest).toBeLessThanOrEqual(4)
+    // Worked out from the schedule alone, in window numbers k = 1..1600 (window k starts at
+    // 12 + (k - 1) x 0.125). Onsets sit in windows 32c + 1, 32c + 17 and 32c + 25 (offsets 0, 2
+    // and 3 of cycle c = 0..49). The toggle before window k makes the track muted in it when
+    // floor(k / 29) is odd. Each window emits its onsets when unmuted:
+    let normal = 0
+    for (let c = 0; c < 50; c++) {
+      for (const k of [32 * c + 1, 32 * c + 17, 32 * c + 25]) {
+        if (Math.floor(k / 29) % 2 === 0) normal++
+      }
+    }
+    expect(normal).toBe(73)
+    // Transitions before window k act on the onsets of window k - 1, still pending at now =
+    // start of k - 1. Re-anchors (k % 37 = 0) with an onset in k - 1: k = 370 (369 = 32 x 11 +
+    // 17) and 666 (665 = 32 x 20 + 25), both unmuted (floor 12 and 22): each cancels one onset
+    // and emits it again on the new grid; 962 and 1554 fall in muted spans (floor 33 and 53) and
+    // do nothing. Stops (k % 101 = 0): only k = 1010 (1009 = 32 x 31 + 17, floor 34, unmuted)
+    // cancels one. No mute toggle (k = 29m, m odd) has an onset in k - 1.
+    expect(ons.length).toBe(normal + 2)
+    expect(cancels).toHaveLength(3)
+    expect(largest).toBeLessThanOrEqual(5)
     h.playback.stopAll()
     expect(h.playback.size).toBe(0)
   })
