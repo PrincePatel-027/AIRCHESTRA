@@ -46,16 +46,22 @@
           </select></label
         >
         <label
-          >Tempo<select id="speed">
+          >Pace<select id="speed">
+            <option value="0" selected>Wait for me</option>
             <option value="60">60 BPM</option>
-            <option value="84" selected>84 BPM</option>
+            <option value="84">84 BPM</option>
             <option value="112">112 BPM</option>
+            <option value="120">120 BPM</option>
           </select></label
         >
         <button id="demo">Listen</button><button id="play">Start</button>
       </section>
       <div class="camera-tools">
         <button id="camera" disabled>Play by hand</button>
+        <select id="reach" aria-label="Camera key spacing">
+          <option value="wide">Wide keys</option>
+          <option value="short">Short reach</option>
+        </select>
         <span role="status" id="tracking">No mic · MediaPipe may send diagnostics</span>
       </div>
       <div id="stage" hidden>

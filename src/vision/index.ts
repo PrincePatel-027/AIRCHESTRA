@@ -3,7 +3,8 @@ import { createHandLandmarker } from './landmarker'
 export { createHandLandmarker } from './landmarker'
 import { DEFAULT_KEY, DEFAULT_SCALE, ENABLED_INSTRUMENTS } from '../contracts/constants'
 import { bus } from '../contracts/bus'
-import { INSTRUMENTS } from '../contracts/instruments'
+import { resolveInstrumentLayout } from './layouts'
+import { INSTRUMENTS, type Line } from '../contracts/instruments'
 import type { PlayableInstrumentId } from '../contracts/types'
 import { createLandmarkRecorder } from './recorder'
 import { createVisionEngine } from './engine'
@@ -37,7 +38,11 @@ function cameraDetails(video: HTMLVideoElement) {
   }
 }
 
-export function startVision(video: HTMLVideoElement, ctx: AudioContext): () => void {
+export function startVision(
+  video: HTMLVideoElement,
+  ctx: AudioContext,
+  lessonLines?: readonly Line[],
+): () => void {
   const preview =
     import.meta.env.DEV && !new URLSearchParams(window.location.search).has('bench')
       ? attachPreview(video)
@@ -49,10 +54,15 @@ export function startVision(video: HTMLVideoElement, ctx: AudioContext): () => v
   }
 
   const params = new URLSearchParams(window.location.search)
-  const polyKeys = import.meta.env.DEV && params.get('polykeys') === '1'
+  const polyKeys = !lessonLines && import.meta.env.DEV && params.get('polykeys') === '1'
   const predict = !polyKeys && params.get('predict') !== '0'
   let nextNoteId = 1
+  const lesson = lessonLines && {
+    ...resolveInstrumentLayout('keys', 'C', 'major', false),
+    lines: lessonLines.map((line) => ({ ...line, resolvedNote: line.note })),
+  }
   const engine = createVisionEngine({
+    ...(lesson ? { layoutResolver: { current: () => lesson, stop() {} }, practiceKeys: true } : {}),
     predict,
     experimentalKeys: polyKeys ? {} : undefined,
     now: () => ctx.currentTime,

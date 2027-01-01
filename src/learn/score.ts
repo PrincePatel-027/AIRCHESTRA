@@ -64,3 +64,17 @@ export function attempt(notes: number[], start: number, bpm: number) {
     result: () => ({ pitch, timing, total: notes.length, extras }),
   }
 }
+
+export function guided(notes: number[]) {
+  let step = 0,
+    wrong = 0
+  return {
+    press(note: number) {
+      const correct = notes[step] === note
+      if (correct) step++
+      else if (step < notes.length) wrong++
+      return { step, correct }
+    },
+    mistakes: () => wrong,
+  }
+}

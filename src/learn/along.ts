@@ -1,5 +1,6 @@
 import { perfToAudio } from '../contracts/clock'
-import { attempt, phrase, pieces } from './score'
+import { letter, cueFor } from './keys'
+import { guided, attempt, phrase, pieces } from './score'
 import { noteName } from './practice'
 import './along.css'
 
@@ -37,6 +38,7 @@ export function mountAlong(options: {
     return token
   })
   let take: ReturnType<typeof attempt> | undefined
+  let waiting: ReturnType<typeof guided> | undefined
   let demo = false
   let frame = 0
   let generation = 0
@@ -49,7 +51,7 @@ export function mountAlong(options: {
     marked = midi
     options.mark(midi)
     for (const k of whites) k.classList.toggle('target', Number(k.dataset.midi) === midi)
-    get('#target').textContent = midi === undefined ? '—' : noteName(midi)
+    get('#target').textContent = midi === undefined ? '—' : cueFor(midi)
   }
   function draw(notes: number[], position: number) {
     const next = Math.max(0, Math.floor(position + 0.5))
@@ -59,7 +61,7 @@ export function mountAlong(options: {
     }
     labels.forEach((label, i) => {
       const distance = i - position
-      label.hidden = i >= notes.length || distance < -0.5 || distance > 4
+      label.hidden = i >= notes.length || distance < -0.5 || distance > 3.4
       if (label.hidden) return
       label.style.top = 79 - distance * 20 + '%'
     })
@@ -74,7 +76,8 @@ export function mountAlong(options: {
           : 'Done'
     if (get('#cue').textContent !== cue) get('#cue').textContent = cue
   }
-  function stop(message = 'Play when the falling note reaches the gold line.') {
+  function stop(message?: string) {
+    waiting = undefined
     generation++
     cancelAnimationFrame(frame)
     output?.disconnect()
@@ -89,13 +92,17 @@ export function mountAlong(options: {
     const notes = selection()
     labels.forEach((label, i) => {
       if (i >= notes.length) return
-      label.textContent = noteName(notes[i])
+      label.textContent = letter(notes[i])
       label.style.left =
         (whites.findIndex((k) => Number(k.dataset.midi) === notes[i]) + 0.5) * 12.5 + '%'
     })
     draw(notes, 0)
     get('#cue').textContent = 'Ready'
-    info.textContent = message
+    info.textContent =
+      message ??
+      (speed.value === '0'
+        ? 'Press Start. Follow the letters on your laptop keyboard.'
+        : 'Press the matching letter when it reaches the gold line.')
   }
   function tone(
     ctx: AudioContext,
@@ -120,7 +127,7 @@ export function mountAlong(options: {
     wave.stop(at + length)
   }
   async function begin(example: boolean) {
-    if (take) {
+    if (take || waiting) {
       stop('Stopped. Start again when ready.')
       return
     }
@@ -131,7 +138,17 @@ export function mountAlong(options: {
       if (id !== generation) return
       options.reset()
       const notes = selection(),
-        bpm = Number(speed.value)
+        bpm = Number(speed.value) || 84
+      if (!example && speed.value === '0') {
+        waiting = guided(notes)
+        demo = false
+        for (const control of [song, part, speed]) control.disabled = true
+        start.textContent = 'Stop'
+        listen.disabled = true
+        draw(notes, 0)
+        info.textContent = 'Play ' + cueFor(notes[0]) + '. The next note waits for you.'
+        return
+      }
       const first = ctx.currentTime + 0.08
       const run = attempt(notes, first + (4 * 60) / bpm, bpm)
       take = run
@@ -189,10 +206,29 @@ export function mountAlong(options: {
     },
     soundChanged() {
       if (output) output.gain.value = options.sound() ? 1 : 0
-      listen.disabled = !!take || !options.sound()
+      listen.disabled = !!take || !!waiting || !options.sound()
     },
     press(midi: number, time?: number) {
       if (demo && take) return false
+      if (waiting) {
+        const notes = selection()
+        const { step, correct } = waiting.press(midi)
+        if (step === notes.length) {
+          stop(
+            'All ' +
+              step +
+              ' notes played · Extra tries ' +
+              waiting.mistakes() +
+              '. Try a tempo when ready.',
+          )
+          start.textContent = 'Retry'
+        } else {
+          draw(notes, step)
+          info.textContent =
+            (correct ? 'Next · ' : 'You played ' + noteName(midi) + '. Try ') + cueFor(notes[step])
+        }
+        return true
+      }
       if (take) {
         const message = take.press(midi, time ?? perfToAudio(options.audio(), performance.now()))
         if (message) info.textContent = noteName(midi) + ' · ' + message

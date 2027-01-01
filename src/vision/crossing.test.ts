@@ -91,3 +91,16 @@ describe('strike crossing detector', () => {
     expect(idle.push(frame(1, [hand('Right', 0.1, 0.745)]), INSTRUMENTS.tabla)).toEqual([])
   })
 })
+
+it('accepts a gentle downward tap only with the practice threshold and rejects drift', () => {
+  function run(minSpeed: number | undefined, speed: number) {
+    const detector = createCrossingDetector(minSpeed)
+    const instrument = INSTRUMENTS.keys
+    const y = instrument.lines[0].y
+    detector.push(frame(1, [hand('Right', 0.07, y - speed * 0.02)]), instrument)
+    return detector.push(frame(1.04, [hand('Right', 0.07, y + speed * 0.02)]), instrument)
+  }
+  expect(run(undefined, 0.45)).toHaveLength(0)
+  expect(run(0.3, 0.45)).toHaveLength(1)
+  expect(run(0.3, 0.1)).toHaveLength(0)
+})

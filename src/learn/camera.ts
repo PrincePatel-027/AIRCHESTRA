@@ -1,8 +1,8 @@
 import { CAMERA_WIDTH, CAMERA_HEIGHT, TARGET_FPS } from '../contracts/constants'
-import { INSTRUMENTS, degreeToMidi } from '../contracts/instruments'
+import { cameraOctave, octave } from './keys'
 import { noteName } from './practice'
 
-type StartVision = (video: HTMLVideoElement, ctx: AudioContext) => () => void
+type StartVision = (video: HTMLVideoElement, ctx: AudioContext, lines: typeof octave) => () => void
 
 export function camera(
   start: StartVision,
@@ -16,13 +16,12 @@ export function camera(
   const stage = document.querySelector<HTMLElement>('#stage')!
   const video = stage.querySelector('video')!
   const lanes = stage.querySelector<HTMLElement>('#lanes')!
-  const zones = INSTRUMENTS.keys.lines.map((line) => {
+  const reach = document.querySelector<HTMLSelectElement>('#reach')!
+  const zones = octave.map((line) => {
     const key = document.createElement('span')
-    const note = degreeToMidi('C', 'major', line.degree!)
+    const note = line.note
     key.textContent = noteName(note)
-    key.style.left = line.x0 * 100 + '%'
-    key.style.width = (line.x1 - line.x0) * 100 + '%'
-    key.style.top = line.y * 100 + '%'
+
     lanes.append(key)
     return { note, key }
   })
@@ -30,6 +29,7 @@ export function camera(
   let stopVision: (() => void) | undefined
   let request = 0
   function stop() {
+    reach.disabled = false
     request++
     pause()
     stopVision?.()
@@ -46,8 +46,8 @@ export function camera(
   function tracking(visible: boolean) {
     if (stream)
       status.textContent = visible
-        ? 'Start above the gold key. Lift back up after each flick.'
-        : 'Show your hand or use the screen keys.'
+        ? 'Tap down across the gold edge, then lift your index finger.'
+        : 'Show your hand or play with A S D F G H J K.'
   }
   button.onclick = async () => {
     if (stream) {
@@ -55,6 +55,7 @@ export function camera(
       return
     }
     const token = ++request
+    reach.disabled = true
     button.disabled = true
     status.textContent = 'Waiting for camera access…'
     try {
@@ -87,7 +88,14 @@ export function camera(
       reconnect()
       stage.hidden = false
       render()
-      stopVision = start(video, ctx)
+      const lines = cameraOctave(reach.value === 'short')
+      lines.forEach((line, i) => {
+        const { key } = zones[i]
+        key.style.left = line.x0 * 100 + '%'
+        key.style.width = (line.x1 - line.x0) * 100 + '%'
+        key.style.top = line.y * 100 + '%'
+      })
+      stopVision = start(video, ctx, lines)
       tracking(false)
       button.disabled = false
       button.textContent = 'Stop camera'
