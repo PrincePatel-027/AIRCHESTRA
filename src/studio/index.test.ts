@@ -362,7 +362,7 @@ describe('createStudio', () => {
     await vi.waitFor(() => expect(h.raw.decodeAudioData).toHaveBeenCalledTimes(2))
   })
 
-  it('keeps the L0 stubs for TASKS L3.6-L3.8 and does not touch the rack', async () => {
+  it('keeps the L0 stubs for TASKS L3.6 and L3.8 and does not touch the rack', async () => {
     const h = makeStudio()
     const track = h.studio.addTrack('keys')
     if (!track) throw new Error('addTrack returned null below MAX_TRACKS')
@@ -374,10 +374,10 @@ describe('createStudio', () => {
     await expect(h.studio.loadProject('p')).resolves.toBeUndefined()
     await expect(h.studio.listProjects()).resolves.toEqual([])
     await expect(h.studio.deleteProject('p')).resolves.toBeUndefined()
-    const wav = await h.studio.exportAudio(1)
+    await expect(h.studio.exportAudio(0)).rejects.toThrow(RangeError)
     const webm = await h.studio.exportVideo(1)
 
-    expect([wav.type, wav.size, webm.type, webm.size]).toEqual(['audio/wav', 0, 'video/webm', 0])
+    expect([webm.type, webm.size]).toEqual(['video/webm', 0])
     expect(states).toHaveLength(0)
     expect(projects).toHaveLength(0)
     expect(h.studio.getTransport()).toMatchObject({ playing: false, recording: false })

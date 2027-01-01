@@ -12,16 +12,24 @@ export interface StudioPlayback {
 /** TASKS L3.4 / TECH_SPEC 9.3: apart from the export, the only place loop time becomes context
  *  time (`cycleStart + offset`). The other direction is recorder.ts. */
 export function createPlayback(options: {
-  project: { current: Project }
+  project: { current: Pick<Project, 'tracks'> }
   loop: () => { loopStart: Seconds; loopDuration: Seconds }
   clips: Pick<StudioClips, 'peek' | 'prefetch'>
+  // Export uses a separate rack. Only live playback publishes onto the shared bus.
+  notes?: Pick<InstrumentRack, 'noteOn' | 'noteOff' | 'bend'>
   rack: Pick<InstrumentRack, 'playAudio'>
 }): StudioPlayback {
   const { project, loop, clips, rack } = options
 
+  const notes: Pick<InstrumentRack, 'noteOn' | 'noteOff' | 'bend'> = options.notes ?? {
+    noteOn: (e) => bus.emit('note:on', e),
+    noteOff: (e) => bus.emit('note:off', e),
+    bend: (e) => bus.emit('note:bend', e),
+  }
+
   const playNote = (track: Track, note: TrackNote, cycle: number, time: Seconds) => {
     const id = `loop:${track.id}:${note.id}:${cycle}`
-    bus.emit('note:on', {
+    notes.noteOn({
       id,
       instrument: track.instrument,
       note: note.note,
@@ -31,14 +39,14 @@ export function createPlayback(options: {
       source: 'loop',
     })
     for (const bend of note.bends ?? []) {
-      bus.emit('note:bend', {
+      notes.bend({
         instrument: track.instrument,
         noteId: id,
         semitones: bend.semitones,
         time: time + bend.at,
       })
     }
-    if (note.duration !== undefined) bus.emit('note:off', { id, time: time + note.duration })
+    if (note.duration !== undefined) notes.noteOff({ id, time: time + note.duration })
   }
 
   const playClip = (track: Track, time: Seconds) => {
@@ -68,7 +76,7 @@ export function createPlayback(options: {
             const time = cycleStart + note.offset
             if (time >= from && time < to) playNote(track, note, cycle, time)
           }
-          if (track.clip) {
+          if (track.clip && track.clip.offset < loopDuration) {
             const time = cycleStart + track.clip.offset
             if (time >= from && time < to) playClip(track, time)
           }
