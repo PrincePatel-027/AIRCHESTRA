@@ -1,3 +1,4 @@
+import { bindScreenKey } from './screen'
 import { mountAlong } from './along'
 import { letter, cueFor } from './keys'
 import { connectPractice } from './input'
@@ -90,7 +91,6 @@ export function enableCamera(
       grade,
       (visible) => {
         view?.tracking(visible)
-        if (!visible) along?.lost()
       },
       expired,
     )
@@ -111,6 +111,7 @@ export function enableCamera(
   if (along) along.refresh()
   else view.mark(lesson.state().target)
 }
+const playAlong = new URLSearchParams(location.search).has('play')
 let whites = 0
 for (let midi = 60; midi <= 72; midi++) {
   const name = noteName(midi)
@@ -128,9 +129,17 @@ for (let midi = 60; midi <= 72; midi++) {
     key.append(cap)
     key.setAttribute('aria-keyshortcuts', letter(midi))
   }
-  key.onclick = () => grade(midi)
-  key.onkeydown = (e) => {
-    if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault()
+  if (playAlong) {
+    bindScreenKey(
+      key,
+      () => (audio ??= new AudioContext()),
+      (time) => grade(midi, time),
+    )
+  } else {
+    key.onclick = () => grade(midi)
+    key.onkeydown = (e) => {
+      if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault()
+    }
   }
   keys.append(key)
 }
@@ -220,7 +229,7 @@ next.onclick = () => {
   }
   el<HTMLButtonElement>('.target').focus({ preventScroll: true })
 }
-if (new URLSearchParams(location.search).has('play')) {
+if (playAlong) {
   along = mountAlong({
     audio: () => (audio ??= new AudioContext()),
     sound: () => sound,
