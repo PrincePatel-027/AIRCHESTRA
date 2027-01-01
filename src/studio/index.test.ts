@@ -422,13 +422,15 @@ describe('createStudio', () => {
     // Rescaled new-grid times: a 3.38 + 1.2 = 4.58; b 4.48; c 4.34. The re-anchor
     // window [now 4.5, scheduledUntil 4.65) therefore holds only a.
     expect(h.log).toEqual([`cancel loop:${h.id}:a:0 4.500`, `on loop:${h.id}:a:0:1 4.580`])
-    expect(h.studio.getProject().tracks[0]?.notes.map((n) => [n.id, n.offset, n.duration])).toEqual(
-      [
-        ['a', 1.2, 0.4],
-        ['b', 1.1, 0.4],
-        ['c', 0.96, undefined],
-      ],
-    )
+    const rescaled = h.studio.getProject().tracks[0]?.notes ?? []
+    expect(rescaled.map((n) => [n.id, n.duration])).toEqual([
+      ['a', 0.4],
+      ['b', 0.4],
+      ['c', undefined],
+    ])
+    expect(rescaled[0]?.offset).toBeCloseTo(1.2, 12)
+    expect(rescaled[1]?.offset).toBeCloseTo(1.1, 12)
+    expect(rescaled[2]?.offset).toBeCloseTo(0.96, 12)
     h.tick?.(4.75) // [4.65, 4.85): no onset; b and c are before now on the new grid
     h.tick?.(4.9) // [4.85, 5.0): old b off 4.975, new a off 4.98
 
