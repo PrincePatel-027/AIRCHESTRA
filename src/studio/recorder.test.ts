@@ -325,4 +325,107 @@ describe('recorder', () => {
 
     expect(h.notesOf(track?.id ?? '')).toHaveLength(1)
   })
+
+  it('drops a gesture note cancelled just after recording stopped', () => {
+    const h = makeHarness()
+    const track = h.tracks.add('tabla')
+    const id = track?.id ?? ''
+    h.tracks.arm(id)
+    h.recorder.start()
+    noteOn('ghost', 13, { instrument: 'tabla', predicted: true })
+
+    h.recorder.finish() // recording goes off 20 ms after the onset
+    bus.emit('note:cancel', { id: 'ghost', time: 13.08 }) // the ghost is suppressed 60 ms later
+
+    expect(h.notesOf(id)).toEqual([])
+    expect(h.undo.pop(id)).toBeUndefined() // a fully cancelled take must not eat the next undo
+  })
+
+  it('still owns the pass when the transport stops after recording went off', () => {
+    const h = makeHarness()
+    const track = h.tracks.add('tabla')
+    const id = track?.id ?? ''
+    h.tracks.arm(id)
+    h.recorder.start()
+    noteOn('ghost', 13, { instrument: 'tabla', predicted: true })
+    noteOn('real', 13.25, { instrument: 'tabla' })
+
+    h.recorder.finish() // recording off
+    h.recorder.finish() // the transport stop that follows it
+    noteOn('after-stop', 13.5, { instrument: 'tabla' }) // no new onsets while stopped
+    bus.emit('note:cancel', { id: 'ghost', time: 13.08 })
+
+    expect(h.notesOf(id)?.map((n) => n.id)).toEqual(['real'])
+    expect(h.undo.pop(id)).toEqual(['ghost', 'real']) // the take still has a note to remove
+  })
+
+  it('ignores a cancel for the previous pass once the next pass starts', () => {
+    const h = makeHarness()
+    const track = h.tracks.add('tabla')
+    const id = track?.id ?? ''
+    h.tracks.arm(id)
+    h.recorder.start()
+    noteOn('g1', 13, { instrument: 'tabla', predicted: true })
+    h.recorder.finish()
+
+    h.recorder.start() // ownership of the previous pass ends here
+    bus.emit('note:cancel', { id: 'g1', time: 13.08 })
+    h.recorder.finish()
+
+    expect(h.notesOf(id)?.map((n) => n.id)).toEqual(['g1'])
+    expect(h.undo.pop(id)).toEqual(['g1'])
+  })
+
+  it('keeps ownership only of the pass\u2019s pending gesture notes', () => {
+    const h = makeHarness()
+    const track = h.tracks.add('keys')
+    const id = track?.id ?? ''
+    h.tracks.arm(id)
+    h.recorder.start()
+    noteOn('typed', 13, {}, 'keyboard') // the keyboard is never ghost-suppressed
+    noteOn('done', 13.25)
+    bus.emit('note:off', { id: 'done', time: 13.5 }) // ended inside the pass
+    h.recorder.finish()
+
+    bus.emit('note:cancel', { id: 'typed', time: 13.08 })
+    bus.emit('note:cancel', { id: 'done', time: 13.6 })
+    bus.emit('note:cancel', { id: 'stranger', time: 13.6 }) // never recorded
+
+    expect(h.notesOf(id)?.map((n) => n.id)).toEqual(['typed', 'done'])
+    expect(h.undo.pop(id)).toEqual(['typed', 'done'])
+  })
+
+  it('does not throw when the track was removed before a late cancel', () => {
+    const h = makeHarness()
+    const track = h.tracks.add('tabla')
+    const id = track?.id ?? ''
+    h.tracks.arm(id)
+    h.recorder.start()
+    noteOn('ghost', 13, { instrument: 'tabla', predicted: true })
+    h.recorder.finish()
+
+    h.tracks.remove(id)
+    bus.emit('note:cancel', { id: 'ghost', time: 13.08 })
+
+    expect(h.project.current.tracks).toEqual([])
+  })
+
+  it('leaves the earlier take undoable when the last one is fully cancelled late', () => {
+    const h = makeHarness()
+    const track = h.tracks.add('tabla')
+    const id = track?.id ?? ''
+    h.tracks.arm(id)
+
+    h.recorder.start()
+    noteOn('a', 13, { instrument: 'tabla' })
+    h.recorder.finish()
+    h.recorder.start()
+    noteOn('ghost', 14, { instrument: 'tabla', predicted: true })
+    h.recorder.finish()
+    bus.emit('note:cancel', { id: 'ghost', time: 14.08 })
+
+    expect(h.notesOf(id)?.map((n) => n.id)).toEqual(['a'])
+    expect(h.undo.pop(id)).toEqual(['a']) // the first press of undo reaches the real take
+    expect(h.undo.pop(id)).toBeUndefined()
+  })
 })
