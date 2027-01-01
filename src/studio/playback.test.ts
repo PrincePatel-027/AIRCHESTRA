@@ -274,6 +274,42 @@ describe('playback', () => {
 describe('playback: cancelling its own loop notes', () => {
   const at = (e: NoteCancel | NoteOff) => [e.id, e.time]
 
+  // Both edges fit in [13,13.125). At context time 12.9375 the rack has
+  // scheduled both, but the attack at 13.0625 is still 125 ms in the future.
+  it.each(['mute', 'stop', 'reanchor'])(
+    'cancels a pending short tap after scheduling its release on %s',
+    (action) => {
+      const h = makeHarness([track('t1', { notes: [note('tap', 1.0625, { duration: 0.03125 })] })])
+      h.run(12, 13.125)
+      const id = 'loop:t1:tap:0'
+      expect(ons.map(at)).toEqual([[id, 13.0625]])
+      expect(offs.map(at)).toEqual([[id, 13.09375]])
+      h.clock.now = 12.9375
+      if (action === 'mute') h.playback.silence('t1')
+      else if (action === 'stop') h.playback.stopAll()
+      else h.playback.reanchor(12.9375, 13)
+      h.playback.stopAll()
+      expect(cancels.map(at)).toEqual([[id, 12.9375]])
+      expect(offs).toHaveLength(1)
+      expect(h.playback.size).toBe(0)
+    },
+  )
+
+  it('retires short taps after onset without duplicate releases or a late cancel', () => {
+    const h = makeHarness([track('t1', { notes: [note('tap', 1.0625, { duration: 0.03125 })] })])
+    h.run(12, 13.125)
+    h.clock.now = 13
+    h.playback.window(13.125, 13.25)
+    expect(h.playback.size).toBe(1)
+    h.clock.now = 13.08
+    h.playback.silence('t1')
+    expect(cancels).toEqual([])
+    expect(offs).toHaveLength(1)
+    h.run(13.25, 22)
+    expect(h.playback.size).toBe(0)
+    expect(offs).toHaveLength(3)
+  })
+
   it('(1) cancels a muted track\u2019s emitted onset before it sounds, and unmute brings the next cycle', () => {
     const h = makeHarness([track('t1', { notes: [note('n1', 1.5, { duration: 0.25 })] })])
     h.run(12, 13.625) // the last window [13.5, 13.625) runs at now 13.375: onset 12 + 1.5 = 13.5 is emitted

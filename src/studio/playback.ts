@@ -43,6 +43,7 @@ interface Emitted {
   theremin: boolean
   onTime: Seconds
   offTime?: Seconds
+  releaseSent?: boolean
   forgetAt?: Seconds
 }
 
@@ -143,11 +144,16 @@ export function createPlayback(options: {
   const settle = (to: Seconds) => {
     const t = now()
     for (const [id, entry] of emitted) {
-      if (entry.offTime === undefined) {
+      if (entry.releaseSent) {
+        if (entry.onTime < t) emitted.delete(id)
+      } else if (entry.offTime === undefined) {
         if (entry.forgetAt !== undefined && entry.forgetAt <= t) emitted.delete(id)
       } else if (entry.offTime < to) {
+        // Look-ahead can schedule both edges before the attack. Preserve the
+        // live id for cancellation until onset. Offline never needs a cancel.
+        if (!options.notes && entry.onTime >= t) entry.releaseSent = true
+        else emitted.delete(id)
         notes.noteOff({ id, time: entry.offTime })
-        emitted.delete(id)
       }
     }
   }
@@ -159,8 +165,9 @@ export function createPlayback(options: {
     const t = now()
     for (const [id, entry] of emitted) {
       if (keep(id, entry)) continue
-      bus.emit(entry.onTime >= t ? 'note:cancel' : 'note:off', { id, time: t })
       emitted.delete(id)
+      if (entry.onTime >= t) bus.emit('note:cancel', { id, time: t })
+      else if (!entry.releaseSent) bus.emit('note:off', { id, time: t })
     }
   }
 
@@ -190,7 +197,7 @@ export function createPlayback(options: {
 
     flushNoteOffs() {
       for (const [id, entry] of emitted) {
-        if (entry.offTime === undefined) continue
+        if (entry.offTime === undefined || entry.releaseSent) continue
         notes.noteOff({ id, time: entry.offTime })
         emitted.delete(id)
       }
