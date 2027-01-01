@@ -147,3 +147,15 @@
     height: 134px;
   }
 }
+
+/* Show the beat on the camera target so players can keep watching their hand. */
+.along #lanes.beat .aim {
+  background: #fff6cc;
+  box-shadow:
+    0 0 0 3px var(--lit),
+    0 0 16px 5px #ffbd4ba8;
+  z-index: 1;
+}
+.along #keys button {
+  touch-action: none;
+}

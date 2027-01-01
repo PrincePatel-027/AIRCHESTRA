@@ -26,3 +26,25 @@ it('ignores count-in, counts extras without double credit and leaves misses empt
   expect(take.result()).toEqual({ pitch: 2, timing: 2, total: 3, extras: 1 })
   expect(attempt([60], 0, 60).result().pitch).toBe(0)
 })
+it.each([0.55, 1])('credits all correct pitches %s beat late without timing credit', (delay) => {
+  for (const study of pieces) {
+    const notes = phrase(study, 0)
+    const t = attempt(notes, 4, 112)
+    notes.forEach((note, i) => expect(t.press(note, 4 + (i + delay) * t.beat)).toBe('Late'))
+    expect(t.result()).toEqual({ pitch: 16, timing: 0, total: 16, extras: 0 })
+  }
+})
+it('keeps the next slot free after a late pitch', () => {
+  const t = attempt([60, 62, 64], 2, 60)
+  expect(t.press(60, 2.6)).toBe('Late')
+  expect(t.press(62, 3)).toBe('On beat')
+  expect(t.press(64, 4)).toBe('On beat')
+  expect(t.result()).toEqual({ pitch: 3, timing: 2, total: 3, extras: 0 })
+})
+
+it('does not spend a repeated target on a rapid duplicate', () => {
+  const run = attempt([60, 60], 1, 60)
+  expect(run.press(60, 1)).toBe('On beat')
+  expect(run.press(60, 1.03)).toBe('Extra tap')
+  expect(run.press(60, 2)).toBe('On beat')
+})

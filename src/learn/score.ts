@@ -23,8 +23,32 @@ export function attempt(notes: number[], start: number, bpm: number) {
     notes,
     press(note: number, time: number) {
       const position = (time - start) / beat
-      const i = Math.round(position)
-      if (i < 0 || i >= notes.length) return
+      // A late strike can still belong to the preceding note. Match pitch first,
+      // then measure time against that same slot. Never award two hits per slot.
+      const epsilon = 1e-8
+      if (position < -0.5 || position > notes.length + epsilon) return
+      const nearest = Math.round(position)
+      if (used.has(nearest) && notes[nearest] === note) {
+        extras++
+        return 'Extra tap'
+      }
+      let i = nearest
+      let best = Infinity
+      for (
+        let j = Math.max(0, Math.floor(position) - 1);
+        j <= Math.min(notes.length - 1, Math.ceil(position));
+        j++
+      ) {
+        if (notes[j] !== note || used.has(j)) continue
+        const distance = Math.abs(position - j)
+        // At a whole beat's delay prefer the earlier note over an equally
+        // distant future one. Don't consume the next beat on an exact downbeat.
+        if (j - position >= 1 - epsilon || distance > 1 + epsilon || distance >= best - epsilon)
+          continue
+        i = j
+        best = distance
+      }
+      if (i >= notes.length) return
       if (used.has(i)) {
         extras++
         return 'Extra tap'
