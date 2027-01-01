@@ -1,0 +1,148 @@
+// Standalone preview only. No device access, production bus writes or keyboard shortcuts.
+import { lessons, noteName, practice } from './practice'
+const el = <T extends HTMLElement = HTMLElement>(selector: string) =>
+  document.querySelector<T>(selector)!
+let index = 0
+let lesson = practice(lessons[0])
+let sound = true
+let audio: AudioContext | undefined
+const keys = el('#keys')
+const nav = el('nav')
+const passed = new Set<number>()
+const next = el<HTMLButtonElement>('#next')
+const listen = el<HTMLButtonElement>('#listen')
+const soundToggle = el('#sound')
+let voice: GainNode | undefined
+
+// One isolated reference tone per deliberate press. No backing track or autoplay.
+async function hear(note: number) {
+  if (!sound) return
+  try {
+    const ctx = (audio ??= new AudioContext())
+    if (ctx.state !== 'running') await ctx.resume()
+    if (!sound) return
+    const t = ctx.currentTime
+    silence()
+    const osc = ctx.createOscillator()
+    const gain = ctx.createGain()
+    voice = gain
+    osc.frequency.value = 440 * 2 ** ((note - 69) / 12)
+    osc.type = 'triangle'
+    gain.gain.setValueAtTime(0, t)
+    gain.gain.linearRampToValueAtTime(0.16, t + 0.009)
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.78)
+    osc.connect(gain).connect(ctx.destination)
+    osc.onended = () => {
+      osc.disconnect()
+      gain.disconnect()
+      if (voice === gain) voice = undefined
+    }
+    osc.start(t)
+    osc.stop(t + 0.8)
+  } catch {
+    el('#feedback').textContent = 'Audio unavailable. You can still follow the marked keys.'
+  }
+}
+function silence() {
+  if (audio && voice) {
+    voice.gain.cancelScheduledValues(audio.currentTime)
+    voice.gain.setTargetAtTime(0, audio.currentTime, 0.008)
+  }
+}
+
+let whites = 0
+for (let midi = 60; midi <= 72; midi++) {
+  const name = noteName(midi)
+  const key = document.createElement('button')
+  const sharp = name.includes('♯')
+  key.className = sharp ? 'black' : 'white'
+  if (sharp) key.style.left = whites * 12.5 + '%'
+  else whites++
+  key.dataset.midi = String(midi)
+  key.setAttribute('aria-label', name.replace('♯', ' sharp '))
+  key.textContent = sharp ? '' : name
+  key.onclick = () => {
+    if (lesson.state().completed) return
+    void hear(midi)
+    lesson.press(midi)
+    render()
+    if (lesson.state().completed) next.focus({ preventScroll: true })
+  }
+  key.onkeydown = (e) => {
+    if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault()
+  }
+  keys.append(key)
+}
+function choose(i: number) {
+  silence()
+  index = i
+  lesson = practice(lessons[i])
+  render()
+}
+lessons.forEach(({ title }, i) => {
+  const button = document.createElement('button')
+  button.setAttribute('aria-label', `Lesson ${i + 1}: ${title}`)
+  button.title = title
+  button.onclick = () => choose(i)
+  nav.append(button)
+})
+function render() {
+  const exercise = lessons[index]
+  const { target, step, completed, hint, retries } = lesson.state()
+  if (completed) passed.add(index)
+  const allDone = completed && passed.size === lessons.length
+  Array.from(nav.children).forEach((b, i) => {
+    b.setAttribute('aria-current', index === i ? 'step' : 'false')
+    b.classList.toggle('passed', passed.has(i))
+  })
+  el('#count').textContent = `Lesson 0${index + 1} / 05`
+  el('h1').textContent = completed
+    ? allDone
+      ? 'Five lessons complete'
+      : 'Nicely played!'
+    : exercise.title
+  el('#tip').textContent = completed
+    ? `${step} correct ${step === 1 ? 'press' : 'presses'} · ${retries} ${retries === 1 ? 'retry' : 'retries'}. ${allDone ? 'You can now find middle C and climb a full octave.' : 'Try the next exercise when you’re ready.'}`
+    : exercise.tip
+  for (const key of keys.querySelectorAll('button')) {
+    const active = Number(key.dataset.midi) === target
+    key.classList.toggle('target', active)
+    key.setAttribute(
+      'aria-label',
+      noteName(Number(key.dataset.midi)).replace('♯', ' sharp ') +
+        (active ? ', play this key' : ''),
+    )
+    key.disabled = completed
+  }
+  el('#target').textContent = target === undefined ? '✓' : noteName(target)
+  el('#cue').textContent = completed ? 'Complete' : `Play · ${step + 1} of ${exercise.notes.length}`
+  el('#feedback').textContent = completed
+    ? `${passed.size} of 5 lessons complete.`
+    : hint || `Tap the marked key, ${noteName(target!)}. Take your time.`
+  listen.hidden = completed
+  next.hidden = !completed
+  next.textContent = allDone ? 'Start again ↺' : 'Next lesson →'
+}
+listen.onclick = () => {
+  const target = lesson.state().target
+  if (target !== undefined) void hear(target)
+}
+soundToggle.onclick = () => {
+  sound = !sound
+  if (!sound) silence()
+  soundToggle.textContent = sound ? 'Sound on' : 'Sound off'
+  soundToggle.setAttribute('aria-pressed', String(sound))
+  listen.disabled = !sound
+}
+el('#retry').onclick = () => choose(index)
+next.onclick = () => {
+  if (passed.size === lessons.length) {
+    passed.clear()
+    choose(0)
+  } else {
+    const upcoming = lessons.findIndex((_, i) => i > index && !passed.has(i))
+    choose(upcoming < 0 ? lessons.findIndex((_, i) => !passed.has(i)) : upcoming)
+  }
+  el<HTMLButtonElement>('.target').focus({ preventScroll: true })
+}
+render()
