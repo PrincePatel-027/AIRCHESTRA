@@ -64,7 +64,7 @@ for (let midi = 60; midi <= 72; midi++) {
   key.onclick = () => {
     if (lesson.state().completed) return
     void hear(midi)
-    lesson.press(midi)
+    if (lesson.press(midi).completed) passed.add(index)
     render()
     if (lesson.state().completed) next.focus({ preventScroll: true })
   }
@@ -88,21 +88,21 @@ lessons.forEach(({ title }, i) => {
 })
 function render() {
   const exercise = lessons[index]
-  const { target, step, completed, hint, retries } = lesson.state()
-  if (completed) passed.add(index)
+  const { target, step, completed, hint, wrongKeys } = lesson.state()
   const allDone = completed && passed.size === lessons.length
   Array.from(nav.children).forEach((b, i) => {
     b.setAttribute('aria-current', index === i ? 'step' : 'false')
     b.classList.toggle('passed', passed.has(i))
   })
-  el('#count').textContent = `Lesson 0${index + 1} / 05`
+  el('#count').textContent =
+    `Lesson ${String(index + 1).padStart(2, '0')} / ${String(lessons.length).padStart(2, '0')}`
   el('h1').textContent = completed
     ? allDone
-      ? 'Five lessons complete'
+      ? `${lessons.length} lessons complete`
       : 'Nicely played!'
     : exercise.title
   el('#tip').textContent = completed
-    ? `${step} correct ${step === 1 ? 'press' : 'presses'} · ${retries} ${retries === 1 ? 'retry' : 'retries'}. ${allDone ? 'You can now find middle C and climb a full octave.' : 'Try the next exercise when you’re ready.'}`
+    ? `${step} correct ${step === 1 ? 'press' : 'presses'} · ${wrongKeys} ${wrongKeys === 1 ? 'wrong key' : 'wrong keys'}. ${allDone ? 'You can now find middle C and climb a full octave.' : 'Try the next exercise when you’re ready.'}`
     : exercise.tip
   for (const key of keys.querySelectorAll('button')) {
     const active = Number(key.dataset.midi) === target
@@ -117,12 +117,13 @@ function render() {
   el('#target').textContent = target === undefined ? '✓' : noteName(target)
   el('#cue').textContent = completed ? 'Complete' : `Play · ${step + 1} of ${exercise.notes.length}`
   el('#feedback').textContent = completed
-    ? `${passed.size} of 5 lessons complete.`
+    ? `${passed.size} of ${lessons.length} lessons complete.`
     : hint || `Tap the marked key, ${noteName(target!)}. Take your time.`
   listen.hidden = completed
   next.hidden = !completed
   next.textContent = allDone ? 'Start again ↺' : 'Next lesson →'
 }
+// In the app, play demonstrations directly on the rack so they cannot grade or record themselves.
 listen.onclick = () => {
   const target = lesson.state().target
   if (target !== undefined) void hear(target)

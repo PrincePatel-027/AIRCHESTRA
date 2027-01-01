@@ -1,5 +1,5 @@
 import { degreeToMidi } from '../contracts/instruments'
-import type { Midi, NoteEvent } from '../contracts/types'
+import type { Midi } from '../contracts/types'
 
 const names = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B']
 export const noteName = (n: Midi) => names[n % 12] + (Math.floor(n / 12) - 1)
@@ -35,28 +35,25 @@ export const lessons = [
 
 export function practice(exercise: (typeof lessons)[number]) {
   let step = 0
-  let retries = 0
+  let wrongKeys = 0
   let hint = ''
-  let paused = false
-  const seen = new Set<string>()
   function state() {
     return {
       step,
-      retries,
+      wrongKeys,
       hint,
-      paused,
       target: exercise.notes[step] as Midi | undefined,
       completed: step === exercise.notes.length,
     }
   }
   function press(note: Midi) {
     const { target } = state()
-    if (target === undefined || paused) return state()
+    if (target === undefined) return state()
     if (note === target) {
       step++
       hint = exercise.notes[step] === note ? 'Lift your finger and play that same key again.' : ''
     } else {
-      retries++
+      wrongKeys++
       hint = `That was ${noteName(note)}. Move ${note < target ? 'right' : 'left'} to the marked key, ${noteName(target)}.`
     }
     return state()
@@ -66,27 +63,9 @@ export function practice(exercise: (typeof lessons)[number]) {
     press,
     reset() {
       step = 0
-      retries = 0
+      wrongKeys = 0
       hint = ''
-      seen.clear()
       return state()
-    },
-    tracking(visible: boolean) {
-      paused = !visible
-      return state()
-    },
-    // A future host must supply confirmed gestures. Never grade a prediction on arrival.
-    input(event: NoteEvent) {
-      if (
-        event.instrument !== 'keys' ||
-        (event.source !== 'keyboard' && event.source !== 'gesture') ||
-        event.predicted ||
-        seen.has(event.id) ||
-        state().completed
-      )
-        return state()
-      seen.add(event.id)
-      return press(event.note)
     },
   }
 }
