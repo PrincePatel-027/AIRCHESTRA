@@ -66,23 +66,40 @@ export interface VoiceTable {
 }
 
 /** A voice whose source may still sound. `ending` is set once its stop is scheduled (note:off, cancel): the gain
- *  ramps from `level` at `from` to 0 at `to`, and the source stops at `to`. */
+ *  ramps from `level` (the voice's level when absent) at `from` to 0 at `to`, and the source stops at `to`. */
 interface Entry {
   voice: ScheduledVoice
-  ending?: { from: Seconds; to: Seconds }
+  ending?: { from: Seconds; to: Seconds; level?: number }
+}
+
+/** The value a fading entry's gain has reached at `t`: its starting level until the ramp begins, then linear. */
+function levelAt(voice: ScheduledVoice, ending: NonNullable<Entry['ending']>, t: Seconds): number {
+  const level = ending.level ?? voice.level
+  return t <= ending.from ? level : (level * (ending.to - t)) / (ending.to - ending.from)
 }
 
 export function createVoiceTable(now: () => Seconds): VoiceTable {
   // Every voice whose source may still sound, oldest first (a Set keeps insertion order): active voices, and voices
   // fading after note:off or cancel until onended (remove) or their scheduled stop. MAX_VOICES counts all of them.
   const alive = new Set<Entry>()
-  // Active voices by id: the only ones cancel, release and bend reach.
+  // Active voices by id: the only ones release and bend reach, and the first place cancel looks.
   const voices = new Map<string, Entry>()
+  // Voices fading after note:off, by id. Only cancel reads it (a cancel after note:off, #72, 8288421469 item 1), so
+  // bend, add's replace-in-place and release still see active voices only.
+  const releasing = new Map<string, Entry>()
+
+  function forgetReleasing(entry: Entry) {
+    if (releasing.get(entry.voice.id) === entry) releasing.delete(entry.voice.id)
+  }
 
   // A fading voice whose scheduled stop has passed is gone, even if no onended reaches us (the theremin has none).
   function prune() {
     const t = now()
-    for (const entry of alive) if (entry.ending && entry.ending.to <= t) alive.delete(entry)
+    for (const entry of alive)
+      if (entry.ending && entry.ending.to <= t) {
+        alive.delete(entry)
+        forgetReleasing(entry)
+      }
   }
 
   function bendOne(voice: ScheduledVoice, e: PitchBend) {
@@ -118,6 +135,7 @@ export function createVoiceTable(now: () => Seconds): VoiceTable {
   // GHOST_FADE_MS from now. A fading voice keeps its own fade when that ends sooner: a steal only shortens a fade.
   function steal(entry: Entry) {
     alive.delete(entry)
+    forgetReleasing(entry)
     const { voice, ending } = entry
     const t = now()
     if (!ending) return cut(entry, t)
@@ -125,9 +143,35 @@ export function createVoiceTable(now: () => Seconds): VoiceTable {
     if (ending.to <= to) return
     if (t <= voice.start) return voice.stop(voice.start) // not begun: it never sounds
     // Hold the value the running ramp has reached (level before it starts), so the shorter ramp starts there.
-    const held =
-      t <= ending.from ? voice.level : (voice.level * (ending.to - t)) / (ending.to - ending.from)
-    fadeOut(voice, t, to, held)
+    fadeOut(voice, t, to, levelAt(voice, ending, t))
+  }
+
+  // A cancel after note:off (the voice is fading in `releasing`). At or before its start it never sounds: stop the
+  // source at its start. After it, the same rule as steal: only shorten the fade to GHOST_FADE_MS from the cancel,
+  // never lengthen it, and ramp from the value the release has reached, so there is no click.
+  function cutReleasing(entry: Entry, time: Seconds) {
+    forgetReleasing(entry)
+    const { voice, ending } = entry
+    if (!ending) return
+    const at = startAt(time, now())
+    if (at <= voice.start) {
+      voice.stop(voice.start)
+      entry.ending = { from: voice.start, to: voice.start }
+      return
+    }
+    const to = at + GHOST_FADE_MS / 1000
+    if (ending.to <= to) return
+    const level = levelAt(voice, ending, at)
+    // A cancel inside the release ramp but still ahead of now: cancelling the ramp at `at` would hold the old level
+    // until then and step down. Cut the ramp where it is (now, or its own start) and follow it to `at` instead.
+    const t0 = Math.min(at, Math.max(now(), ending.from))
+    voice.gain.cancelScheduledValues(t0)
+    voice.gain.setValueAtTime(levelAt(voice, ending, t0), t0)
+    if (at > t0) voice.gain.linearRampToValueAtTime(level, at)
+    voice.gain.linearRampToValueAtTime(0, to)
+    voice.stop(to)
+    // shortcut: before `at` this records `level`, a little below the ramp; only a steal inside that window reads it.
+    entry.ending = { from: at, to, level }
   }
 
   return {
@@ -146,11 +190,15 @@ export function createVoiceTable(now: () => Seconds): VoiceTable {
       const entry: Entry = { voice }
       alive.add(entry)
       voices.set(voice.id, entry)
+      // The id now names the new note: a later cancel must not reach the old one still fading under it.
+      releasing.delete(voice.id)
     },
     cancel(e) {
       const entry = voices.get(e.id)
-      if (!entry) return // unknown or already finished: no-op
-      cut(entry, e.time)
+      if (entry) return cut(entry, e.time)
+      const fading = releasing.get(e.id)
+      if (fading) return cutReleasing(fading, e.time)
+      // unknown, already cancelled or finished: no-op
     },
     release(e) {
       const entry = voices.get(e.id)
@@ -161,6 +209,7 @@ export function createVoiceTable(now: () => Seconds): VoiceTable {
       const to = from + voice.releaseS
       fadeOut(voice, from, to)
       entry.ending = { from, to }
+      releasing.set(e.id, entry)
     },
     bend(e) {
       if (e.noteId !== undefined) {
@@ -175,10 +224,12 @@ export function createVoiceTable(now: () => Seconds): VoiceTable {
       // shortcut: NoteEvent ids are not promised unique; if an id is reused while its old voice still fades, the
       // old voice's onended also forgets the new one. Key by voice if ids are ever reused.
       voices.delete(id)
+      releasing.delete(id)
       for (const entry of alive) if (entry.voice.id === id) alive.delete(entry)
     },
     clear() {
       voices.clear()
+      releasing.clear()
       alive.clear()
     },
     get size() {
