@@ -253,3 +253,9 @@ Prince approved Vraj's [L6 design review](https://github.com/PrincePatel-027/AIR
 - **Preview and lab status.** Combined preview PR #63 is not adopted as the studio and remains a draft. Air Stage remains an experimental lab; any later landing is reviewed as lab work, not as the L6 studio.
 - **Keyboard contract.** `KEYBOARD_VELOCITY` is approved at `0.8` for keyboard and mouse `note:on`. L6 has one keyboard path, `src/ui/keyboard.ts`, using a physical `KeyboardEvent.code` map. The separate #63 keyboard path is not adopted.
 - **Metronome and design-state rulings.** The UI holds the metronome state it last set; it starts off on every load and is not stored. Theme choice is not stored; every load starts dark. Tempo is limited to 40–240 BPM and meter to 4/4, 3/4 or 6/8. No production text is smaller than 12 px.
+
+## L3 loop-note cancel ruling (2027-01-01)
+
+Prince, acting as contract owner, approved on 1 Jan 2027 (13:37 IST) the contract-change request in the [Draft PR #66 description](https://github.com/PrincePatel-027/AIRCHESTRA/pull/66) as written; the ruling is recorded in [#66 comment 8276684443](https://github.com/PrincePatel-027/AIRCHESTRA/pull/66#issuecomment-8276684443).
+
+**C4. Studio loop playback may emit `note:cancel` for its own loop notes.** The `note:cancel` row in CONTRACTS `bus.ts` now lists `vision, studio (loop playback)` as emitters, and the sentence under the table limits studio to a loop note it emitted (id starting with `loop:`) that has not sounded yet, with `time` as the cancel time. Reason: the L3 done-when in TASKS (`docs/TASKS.md:111`: muting a track stops its notes within one `PLAYBACK_WINDOW_S`) and the BPM re-anchor seam cannot be met while notes already emitted ahead of their time cannot be withdrawn. No type, `api.ts` or L2 change: `InstrumentRack.cancel` already fades a cancelled note over `GHOST_FADE_MS` from its `time`.

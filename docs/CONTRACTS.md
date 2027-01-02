@@ -230,7 +230,7 @@ One typed event bus. Events and who emits them:
 | `vision:stats` | `VisionStats` | vision | ui (debug panel), bench |
 | `note:on` | `NoteEvent` | vision, studio (loop playback), ui (keyboard) | sound, studio (recorder), ui (zone lights) |
 | `note:off` | `NoteOff` | vision, studio, ui (keyboard) | sound, studio |
-| `note:cancel` | `NoteCancel` | vision | sound, studio |
+| `note:cancel` | `NoteCancel` | vision, studio (loop playback) | sound, studio |
 | `note:bend` | `PitchBend` | vision, studio (loop playback) | sound, studio |
 | `control` | `ControlChange` | vision | sound |
 | `hit:log` | `HitLog` | vision | bench |
@@ -239,6 +239,8 @@ One typed event bus. Events and who emits them:
 | `project:changed` | `Project` | studio | ui |
 | `sound:status` | `SoundStatus` | sound | ui |
 | `storage:status` | `StorageStatus` | studio | ui |
+
+Loop playback may cancel a loop note it emitted (its id starts with `loop:`) that has not sounded yet; `time` is the cancel time.
 
 Voice emits no note events: hum and beatbox results go to a track through `Studio.addNotes`, called by the UI. `transport:state` and `project:changed` are emitted on every change, not per frame; consumers compute positions from `loopStart`.
 
