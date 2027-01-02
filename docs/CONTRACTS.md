@@ -47,6 +47,7 @@ export const DEFAULT_SCALE: Scale = 'major';
 export const DEFAULT_TIME_SIG = [4, 4] as const;
 export const DEFAULT_LOOP_BARS = 4;
 export const DEFAULT_MIRROR_HANDS = false;  // left-handed mirror, off by default (INSTRUMENTS.md §1 "Left-handed mirror")
+export const KEYBOARD_VELOCITY = 0.8;       // keyboard and mouse note:on velocity (L6.4)
 export const MAX_TRACKS = 8;
 export const MAX_LOOP_BARS = 8;
 export const QUANTIZE_GRID = '16n';        // a sixteenth note = 60 / bpm / 4 seconds; compute it from TransportState.bpm,
@@ -229,7 +230,7 @@ One typed event bus. Events and who emits them:
 | `vision:stats` | `VisionStats` | vision | ui (debug panel), bench |
 | `note:on` | `NoteEvent` | vision, studio (loop playback), ui (keyboard) | sound, studio (recorder), ui (zone lights) |
 | `note:off` | `NoteOff` | vision, studio, ui (keyboard) | sound, studio |
-| `note:cancel` | `NoteCancel` | vision | sound, studio |
+| `note:cancel` | `NoteCancel` | vision, studio (loop playback) | sound, studio |
 | `note:bend` | `PitchBend` | vision, studio (loop playback) | sound, studio |
 | `control` | `ControlChange` | vision | sound |
 | `hit:log` | `HitLog` | vision | bench |
@@ -238,6 +239,8 @@ One typed event bus. Events and who emits them:
 | `project:changed` | `Project` | studio | ui |
 | `sound:status` | `SoundStatus` | sound | ui |
 | `storage:status` | `StorageStatus` | studio | ui |
+
+Loop playback may cancel a loop note it emitted (its id starts with `loop:`) that has not sounded yet; `time` is the cancel time.
 
 Voice emits no note events: hum and beatbox results go to a track through `Studio.addNotes`, called by the UI. `transport:state` and `project:changed` are emitted on every change, not per frame; consumers compute positions from `loopStart`.
 
@@ -411,7 +414,7 @@ export interface Voice {
 
 `startSound` builds the live rack with `createInstruments(ctx)`, subscribes it to the note, bend, control and `instrument:select` events, and returns it.
 
-`showStart` shows L6's first-run screen with exact PRIVACY §5 text. It resolves only when the user chooses Start playing (`'devices'`) or Use the keyboard instead (`'keyboard'`); opening the storage explanation is not a start choice. The latter requests neither camera nor microphone. `media` tells `mountUI` which usable streams `main.ts` obtained; without a camera use keyboard/mouse and hide camera-dependent video export, without a mic disable voice and lyrics. Tracking/asset failure after a camera is obtained is a separate fallback. `createVoice` must accept an empty stream without constructing mic input nodes; its capture operations reject with a clear unavailable error, `level()` returns 0.
+`showStart` shows L6's first-run screen with exact PRIVACY §5 text. It resolves only when the user chooses Start playing (`'devices'`) or Use the keyboard instead (`'keyboard'`); opening the storage explanation is not a start choice. The latter requests neither camera nor microphone. `media` tells `mountUI` which usable streams `main.ts` obtained; without a camera use keyboard/mouse and hide camera-dependent video export, without a mic disable voice and lyrics. Tracking/asset failure after a camera is obtained is a separate fallback. With a camera, `main.ts` appends the playing `<video data-camera-preview>` to `root` before `mountUI`. L6 moves that element into the stage and mirrors it with CSS. It never creates a second video and never requests a device. `createVoice` must accept an empty stream without constructing mic input nodes; its capture operations reject with a clear unavailable error, `level()` returns 0.
 
 ## main.ts wiring order (L0)
 
