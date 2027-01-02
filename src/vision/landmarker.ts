@@ -13,8 +13,9 @@ const options = (delegate: 'GPU' | 'CPU'): HandLandmarkerOptions => ({
   numHands: 2,
 })
 
-export async function createHandLandmarker(): Promise<HandLandmarker> {
+export async function createHandLandmarker(cpuOnly = false): Promise<HandLandmarker> {
   const fileset = await FilesetResolver.forVisionTasks(wasmPath, false)
+  if (cpuOnly) return HandLandmarker.createFromOptions(fileset, options('CPU'))
   try {
     return await HandLandmarker.createFromOptions(fileset, options('GPU'))
   } catch (error) {

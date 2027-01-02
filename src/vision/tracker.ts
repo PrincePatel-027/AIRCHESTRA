@@ -18,6 +18,7 @@ export interface VisionTrackerOptions {
   landmarker: VisionLandmarker
   emitHandFrame(frame: HandFrame, tracks: TrackedHand[]): void
   emitVisionStats(stats: VisionStats): void
+  onDetectionError?(error: unknown): void
   onRecordedFrame?(frame: HandFrame, metadata: VideoFrameCallbackMetadata): void
   now?: () => number
   predict?: boolean
@@ -98,7 +99,14 @@ export function startVisionTracker(options: VisionTrackerOptions): () => void {
     lastTimestampMs = timestampMs
 
     const trackingStartedAt = now()
-    const result = options.landmarker.detectForVideo(options.video, timestampMs)
+    let result: HandLandmarkerResult
+    try {
+      result = options.landmarker.detectForVideo(options.video, timestampMs)
+    } catch (error) {
+      if (!options.onDetectionError) throw error
+      options.onDetectionError(error)
+      return
+    }
     totalTrackingMs += now() - trackingStartedAt
     processedFrames += 1
 

@@ -20,7 +20,7 @@ import { BAND_HALF_HEIGHT, type FingerView } from '../gestures/keys'
 import { createHandLandmarker } from '../landmarker'
 import { resolveInstrumentLayout } from '../layouts'
 import { TRACK_RESET_MS } from '../hands'
-import { startVisionTracker } from '../tracker'
+import { monitorSession } from './session'
 import type { VisionFrame } from '../hands'
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -60,7 +60,10 @@ const resetGestures = () => {
   engine?.reset()
   playable?.reset(audioNow())
 }
-let stopTracking: (() => void) | undefined
+let tracking: ReturnType<typeof monitorSession> | undefined
+const restartTracking = get<HTMLButtonElement>('restart-tracking')
+restartTracking.onclick = () => tracking?.restart()
+
 let count = 0
 let next = 0
 let session = 0
@@ -820,8 +823,9 @@ function stop(reason = 'camera stopped') {
   tapTrial.interrupt(reason, audioNow())
   renderTrial()
   session++
-  stopTracking?.()
-  stopTracking = undefined
+  tracking?.stop()
+  tracking = undefined
+  restartTracking.hidden = true
   playable?.reset(audioNow())
   playable = undefined
   engine?.stop()
@@ -829,7 +833,10 @@ function stop(reason = 'camera stopped') {
   if (measuring) finishFit('Fit interrupted. Your settings are unchanged.')
   trial.disabled = fit.disabled = true
   get('timing').textContent = '—'
-  stream?.getTracks().forEach((t) => t.stop())
+  stream?.getTracks().forEach((t) => {
+    t.onended = null
+    t.stop()
+  })
   stream = undefined
   video.srcObject = null
   for (const id of [...voices.keys()]) release(id)
@@ -872,23 +879,18 @@ button.onclick = async () => {
     }
     stream = camera
     const track = camera.getVideoTracks()[0]
-    track.onmute = () => {
-      if (token === session) {
-        labChecks.end()
-        tapTrial.interrupt('camera muted', audioNow())
-        resetGestures()
-        renderTrial()
-      }
-    }
     track.onended = () => {
-      if (token === session) stop('camera lost')
+      if (token !== session) return
+      stop('camera lost')
+      status.textContent = 'Camera disconnected. Reconnect it and click Start camera.'
     }
     video.srcObject = camera
     await video.play()
     if (token !== session) return
     get('intro').hidden = true
     status.textContent = 'Loading hand tracking…'
-    const model = await createHandLandmarker()
+    const cpuOnly = new URLSearchParams(location.search).get('cpu') === '1'
+    const model = await createHandLandmarker(cpuOnly)
     if (token !== session) {
       model.close()
       return
@@ -961,13 +963,50 @@ button.onclick = async () => {
     log.length = 0
     save.disabled = true
     refresh()
-    stopTracking = startVisionTracker({
+    button.textContent = 'Stop camera'
+    let lastSeen = performance.now()
+    tracking = monitorSession({
+      track,
+      model,
+      fallback: () => createHandLandmarker(true),
+      pause(reason) {
+        restartTracking.disabled = true
+        labChecks.end()
+        tapTrial.interrupt(reason, audioNow())
+        resetGestures()
+        for (const id of [...voices.keys()]) release(id)
+        for (const id of [...strikeVoices.keys()]) stopStrike(id, audioNow())
+        if (measuring) finishFit('Fit interrupted. Your settings are unchanged.')
+        trial.disabled = fit.disabled = true
+        renderTrial()
+        trackingReadout.reset()
+        get('hands').textContent = '0 / 2'
+        get('track-ids').textContent = '—'
+        get('fps').textContent = '—'
+        drawHands(g, [], undefined, instrument === 'keys' ? undefined : layout)
+        status.textContent = 'Tracking paused · ' + reason + '.'
+      },
+      resume(cpu) {
+        lastSeen = performance.now()
+        restartTracking.hidden = false
+        restartTracking.disabled = false
+        restartTracking.textContent =
+          cpu || cpuOnly ? 'Restart tracking · CPU active' : 'Restart tracking on CPU'
+        trial.disabled = false
+        fit.disabled = instrument !== 'keys'
+        status.textContent = 'Resuming hand tracking…'
+      },
+      failed(message) {
+        if (token !== session) return
+        stop('tracking unavailable')
+        status.textContent = message
+      },
       video,
       ctx,
-      landmarker: model,
       predict: false,
       emitHandFrame: (frame, tracks) => {
         if (track.muted || document.hidden) return
+        if (tracks.length) lastSeen = performance.now()
         const trackedFrame = { ...frame, tracks }
         renderTracking(trackingReadout.push(frame, tracks))
         if (!measuring) {
@@ -979,6 +1018,9 @@ button.onclick = async () => {
             playable?.push(trackedFrame, layout)
             drawInstrument(trackedFrame)
           }
+          if (performance.now() - lastSeen > 3000)
+            status.textContent =
+              'No hands detected. Show an open palm in good light. If it is already visible, restart tracking.'
           return
         }
         drawHands(g, tracks)
@@ -999,7 +1041,6 @@ button.onclick = async () => {
         get('fps').textContent = Math.round(stats.fps) + ' fps'
       },
     })
-    button.textContent = 'Stop camera'
   } catch (error) {
     if (token !== session) return
     stop()
@@ -1010,7 +1051,41 @@ button.onclick = async () => {
     console.error(error)
   }
 }
-window.addEventListener('pagehide', () => stop('page hidden'))
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) stop('page hidden')
+// Only restore UI choices on a true reload. Camera consent always requires a click.
+const restoreKey = 'airchestra.lab.reload.v1'
+window.addEventListener('pagehide', () => {
+  try {
+    if (stream)
+      sessionStorage.setItem(
+        restoreKey,
+        JSON.stringify([instrument, sound.value, height.value, travel.value, target.value]),
+      )
+    else sessionStorage.removeItem(restoreKey)
+  } catch {
+    /* storage may be disabled */
+  }
+  stop('page hidden')
 })
+function restoreAfterReload() {
+  try {
+    const raw = sessionStorage.getItem(restoreKey)
+    sessionStorage.removeItem(restoreKey)
+    const navigation = performance.getEntriesByType('navigation')[0] as
+      PerformanceNavigationTiming | undefined
+    if (!raw || navigation?.type !== 'reload') return
+    const [selected, voice, center, distance, goal] = JSON.parse(raw)
+    if (!Array.from(instrumentPicker.options).some((o) => o.value === selected)) return
+    height.value = center
+    travel.value = distance
+    calibrate()
+    sound.value = voice === 'piano' ? 'piano' : 'tone'
+    applyInstrument(selected)
+    if (Array.from(target.options).some((o) => o.value === goal)) target.value = goal
+    button.textContent = 'Resume camera'
+    status.textContent =
+      'Page reloaded. Click Resume camera to restore tracking. Start a new trial if needed.'
+  } catch {
+    /* optional UI state, never required to play */
+  }
+}
+restoreAfterReload()
