@@ -520,15 +520,15 @@ What each lane builds is TASKS.md; this is how. Entry points and signatures are 
 
 ### 9.5 ui (`src/ui/`, `src/styles/`)
 
-- `start-screen.ts`: the first-run start screen behind `showStart` (TASKS L6.7, CONTRACTS "Module entry points"). It runs the start-up checks of §11, explains the camera and microphone, and resolves StartMode on the chosen click; `main.ts` creates the AudioContext, requests available devices independently only for devices mode, and requests neither in keyboard mode.
+- `start-screen.ts`: the first-run start screen behind `showStart` (TASKS L6.7, CONTRACTS "Module entry points"). It runs the start-up checks of §11, explains the camera and microphone, and resolves StartMode on the chosen click; `main.ts` creates the AudioContext, requests available devices independently only for devices mode, and requests neither in keyboard mode. Production has no Close control and Escape does nothing; after a choice both buttons stay disabled with the copy visible until `mountUI` replaces it.
 - `mountUI` reads `deps.media`: without a camera the keyboard fallback is the main input; without a microphone the hum, beatbox, new vocal capture and lyrics panels are disabled with the §13 message. Without camera hide camera-dependent video export. Storage UI reads `studio.getStorageStatus()` initially and subscribes to `storage:status`; display the §13 fallback and export affordance.
-- `camera-view.ts`: the `<video>` has `muted`, `playsInline` and `autoplay` and is mirrored with CSS `transform: scaleX(-1)`; the overlay canvas draws in the mirrored coordinates of CONTRACTS `Landmark` (x = 0 is the left edge as the user sees it), so no second flip is applied to it.
-- The overlay keeps only the latest `hand:frame` and draws on `requestAnimationFrame`, never inside a bus handler. Pads and strings light for `LIGHT_MS` on `note:on`.
+- `camera-view.ts`: L6 moves the playing `<video data-camera-preview>` that `main.ts` already appended into the stage and mirrors it with CSS `transform: scaleX(-1)`; it never creates another video or requests a device. The overlay canvas draws in the mirrored coordinates of CONTRACTS `Landmark` (x = 0 is the left edge as the user sees it), so no second flip is applied to it.
+- The overlay keeps only the latest `hand:frame` and draws on `requestAnimationFrame`, never inside a bus handler. A light starts when `ctx.currentTime` reaches a `note:on` event's time and lasts `LIGHT_MS`; `note:cancel` clears it at once, and `note:off` ends sustained sitar/theremin indicators. Hidden, muted or stale camera state clears hands and lights and shows "Camera paused".
 - Export canvas: a separate 640x480 canvas redrawn every animation frame with the mirrored video frame plus the overlay, handed to `studio.setExportCanvas` only when a camera is available (TASKS L6.2); hide camera-dependent video export otherwise.
-- `keyboard.ts`: one key per pad or string, `time = perfToAudio(ctx, event.timeStamp)`, `note:off` on key-up, `source: 'keyboard'` (TASKS L6.4); key-repeat events are ignored.
-- `debug-panel.ts` (`?debug`): `vision:stats`, `outputLatency(ctx)`, `ctx.baseLatency`, the predict flag, missed frames; warns when output latency exceeds `OUTPUT_LATENCY_WARN_MS` ("Bluetooth audio adds delay; use wired headphones or speakers").
+- `keyboard.ts`: the single production keyboard path maps physical `KeyboardEvent.code` values, labels the current layout, emits at `KEYBOARD_VELOCITY`, uses `time = perfToAudio(ctx, event.timeStamp)`, sends `note:off` on key-up and `source: 'keyboard'` (TASKS L6.4). Ignore repeat, text/select/textarea/contenteditable/modal input, but not a focused button; never map Space, Enter, Tab, Escape or arrows.
+- `debug-panel.ts` (`?debug`): `vision:stats`, `outputLatency(ctx)` and `ctx.baseLatency` as separate values, and the predict flag. Missed frames and delegate show "Not available" until the contract carries them; warn when output latency exceeds `OUTPUT_LATENCY_WARN_MS` ("Bluetooth audio adds delay; use wired headphones or speakers").
 - `credits.ts`: links `/samples/LICENSES.md`, and lists MediaPipe, the hand model and Basic Pitch with their licences (§4); CC BY needs the attribution visible (SAMPLES.md §9).
-- Themes and type follow TASKS L6.7-L6.8 and the candidate [DESIGN](design/DESIGN.md) and [tokens](design/tokens.css), subject to Prince’s review. The silent mockup is documentation, not a production build input.
+- Themes and type follow TASKS L6.7-L6.8 and the approved [DESIGN](design/DESIGN.md) and [tokens](design/tokens.css). Theme choice is not stored, every load starts dark, and no production text is smaller than 12 px. The silent mockup is documentation, not a production build input.
 
 ### 9.6 bench (`bench/`)
 
@@ -700,6 +700,10 @@ Answers finding 27. Each number is defined once, here or in the file named. Kind
 | `PLAYBACK_WINDOW_S` | 0.1 s | start | §9.3 |
 | `AUTOSAVE_DEBOUNCE_MS` | 500 ms | start | §9.3 |
 | `LIGHT_MS` | 120 ms | start | pad light after `note:on` (L6) |
+| `KEYBOARD_VELOCITY` | 0.8 | start | velocity of keyboard and mouse `note:on` (L6.4) |
+| `CLICK_GAIN` | 0.02 | start | metronome click peak; joins after L2's 0.98 ceiling |
+| `TEMPO_BPM` | 40–240 BPM | limit | UI clamps tempo to this range |
+| `TIME_SIGNATURES` | 4/4, 3/4, 6/8 | limit | only supported meter choices |
 | `VIDEO_BITRATE_BPS`, `AUDIO_BITRATE_BPS` | 4,000,000 bit/s, 128,000 bit/s | start | MediaRecorder (§7.4) |
 | `VIDEO_TIMESLICE_MS` | 1,000 ms | start | MediaRecorder chunk interval |
 
@@ -748,11 +752,11 @@ Rules: nothing fails silently; every failure that changes what the user can do s
 | Optional capture, tracking or storage capability missing | §11 start-up checks | retain independently available features; keyboard, voice or memory fallback as appropriate | use the relevant device/storage message below |
 | Camera refused or missing (`NotAllowedError`, `NotFoundError`) | independent request (CONTRACTS wiring step 2); no automatic re-prompt | keyboard/mouse, audio export; granted voice still works; camera video export hidden | "No camera: play with the keyboard, or allow the camera in site settings." |
 | Microphone refused or missing | independent request or voice capability check | hum, beatbox, new vocal capture and lyrics panels disabled; existing clips remain playable/exportable | "No microphone: voice features are off." |
-| Device busy (`NotReadableError`) | same | retry button | "Another app is using the camera or microphone." |
+| Device busy (`NotReadableError`) | same | show a Reload button (`location.reload()`); after reload the user starts again from the start screen | "Another app is using the camera or microphone." |
 | `OverconstrainedError` | same | retry once with `video: true` | none |
 | AudioContext not running after the click | `ctx.state` | "Turn on sound" button calls `ctx.resume()` | "Click to turn on sound." |
-| WASM or model missing (404) | `createFromOptions` rejects | keyboard mode | "Hand tracking could not load." |
-| GPU delegate fails | first `createFromOptions` rejects | retry on CPU (§4); debug panel shows CPU | none |
+| WASM or model missing (404) | `createFromOptions` rejects | keyboard mode; user message waits for a contracted L1 failure signal | "Hand tracking could not load." |
+| GPU delegate fails | first `createFromOptions` rejects | retry on CPU (§4); delegate shows "Not available" in the UI until `VisionStats` carries it | none |
 | Delivered FPS below `FALLBACK_FPS` for 5 s | `vision:stats` | keep running | "The camera is slow (n fps): close other tabs or add light." |
 | A sample set fails to load | `sound:status` `error` | that instrument greyed out with retry; others unaffected | "Tabla sounds did not load. Retry." |
 | Basic Pitch import, model or inference fails | `hum.ts` | pitchy fallback (§8.3); the result is labelled "basic" | none |
@@ -766,7 +770,8 @@ Rules: nothing fails silently; every failure that changes what the user can do s
 | IndexedDB cannot open | `storage.ts`; storage:status memory | in-memory session; export available | "Projects will not be saved in this window." |
 | `QuotaExceededError` on save | `storage.ts`; storage:status quota | keep current project in memory, leave prior persisted record intact, offer audio export | "Storage is full; export your song to keep it." |
 | A migration throws | `migrate.ts`; storage:status migration-error | stored record left untouched; a new project opens | "Project <name> could not be opened." |
-| Tab hidden | no frame callbacks arrive | vision pauses; filters reset after `TRACK_RESET_MS`; audio continues | none |
+| Tab hidden | `visibilitychange` | vision resets immediately and releases held notes; overlay clears hands/lights; audio and loop continue; resume when frames return without a prompt | "Camera paused." |
+| Camera track muted | video track `mute` event | same immediate reset/release and overlay clear; resume when frames return without a prompt | "Camera paused." |
 
 ## 14. Testing
 

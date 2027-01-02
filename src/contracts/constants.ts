@@ -24,6 +24,8 @@ export const DEFAULT_SCALE: Scale = 'major'
 export const DEFAULT_TIME_SIG = [4, 4] as const
 export const DEFAULT_LOOP_BARS = 4
 export const DEFAULT_MIRROR_HANDS = false // left-handed mirror, off by default (INSTRUMENTS.md section 1)
+/** Velocity used by keyboard and mouse note:on events (L6.4). */
+export const KEYBOARD_VELOCITY = 0.8
 export const MAX_TRACKS = 8
 export const MAX_LOOP_BARS = 8
 export const QUANTIZE_GRID = '16n' // a sixteenth note = 60 / bpm / 4 seconds; compute it from TransportState.bpm,

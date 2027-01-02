@@ -47,6 +47,7 @@ export const DEFAULT_SCALE: Scale = 'major';
 export const DEFAULT_TIME_SIG = [4, 4] as const;
 export const DEFAULT_LOOP_BARS = 4;
 export const DEFAULT_MIRROR_HANDS = false;  // left-handed mirror, off by default (INSTRUMENTS.md §1 "Left-handed mirror")
+export const KEYBOARD_VELOCITY = 0.8;       // keyboard and mouse note:on velocity (L6.4)
 export const MAX_TRACKS = 8;
 export const MAX_LOOP_BARS = 8;
 export const QUANTIZE_GRID = '16n';        // a sixteenth note = 60 / bpm / 4 seconds; compute it from TransportState.bpm,
@@ -413,7 +414,7 @@ export interface Voice {
 
 `startSound` builds the live rack with `createInstruments(ctx)`, subscribes it to the note, bend, control and `instrument:select` events, and returns it.
 
-`showStart` shows L6's first-run screen with exact PRIVACY §5 text. It resolves only when the user chooses Start playing (`'devices'`) or Use the keyboard instead (`'keyboard'`); opening the storage explanation is not a start choice. The latter requests neither camera nor microphone. `media` tells `mountUI` which usable streams `main.ts` obtained; without a camera use keyboard/mouse and hide camera-dependent video export, without a mic disable voice and lyrics. Tracking/asset failure after a camera is obtained is a separate fallback. `createVoice` must accept an empty stream without constructing mic input nodes; its capture operations reject with a clear unavailable error, `level()` returns 0.
+`showStart` shows L6's first-run screen with exact PRIVACY §5 text. It resolves only when the user chooses Start playing (`'devices'`) or Use the keyboard instead (`'keyboard'`); opening the storage explanation is not a start choice. The latter requests neither camera nor microphone. `media` tells `mountUI` which usable streams `main.ts` obtained; without a camera use keyboard/mouse and hide camera-dependent video export, without a mic disable voice and lyrics. Tracking/asset failure after a camera is obtained is a separate fallback. With a camera, `main.ts` appends the playing `<video data-camera-preview>` to `root` before `mountUI`. L6 moves that element into the stage and mirrors it with CSS. It never creates a second video and never requests a device. `createVoice` must accept an empty stream without constructing mic input nodes; its capture operations reject with a clear unavailable error, `level()` returns 0.
 
 ## main.ts wiring order (L0)
 

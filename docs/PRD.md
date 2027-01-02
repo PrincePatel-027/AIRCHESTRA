@@ -99,12 +99,12 @@ Answers DECISIONS finding 26: the flat list the design document styles, as the r
 | Vocal panel | `panels/vocal.ts` | Record a take, correction strength, keep or drop |
 | Lyrics panel | `panels/lyrics.ts` | Transcript and suggestions; absent when the route is not reachable |
 | Export panel | `panels/export.ts` | Loops, export audio, export video |
-| Projects panel | `panels/projects.ts` | New, open, rename (pending R2-01 contract decision), delete, last opened |
+| Projects panel | `panels/projects.ts` | New, open, delete, last opened |
 | Keyboard fallback | `keyboard.ts` | Key-per-pad for the current instrument |
 | Debug panel (`?debug`) | `debug-panel.ts` | FPS, tracking time, time source, output latency, predict flag, missed frames |
 | Credits | `credits.ts` | Sample licences, MediaPipe, hand model, Basic Pitch |
 
-The candidate [design specification](design/DESIGN.md) styles this inventory. Existing-project rename lacks a contracted API; see R2-01 in [DECISIONS](DECISIONS.md#priority-0-round-2-onboarding-and-design-2026-12-24). No requirement or acceptance gate is silently removed.
+The approved [design specification](design/DESIGN.md) styles this inventory. Existing project names are read-only; new-project naming remains supported. R2-01 is closed as option (b) in [DECISIONS](DECISIONS.md#l6-design-lock-and-keyboard-contract-2026-12-31).
 
 The review's inventory also named a loading intro. Airchestra does not have one: the start screen is the wait, because the model and the first sample set load behind it, and `BUDGET_COLD_START_S` is the target for that wait.
 
