@@ -390,6 +390,124 @@ describe('transport', () => {
     expect(h.transport.getState().loopStart).toBeCloseTo(22.1, 9) // 20.1 + one 2 s bar
   })
 
+  it('starts playing when recording is switched on while stopped, with one transport:state', () => {
+    const h = makeHarness()
+    const seen: boolean[] = []
+    h.transport.listen({ recording: (on) => seen.push(on) })
+
+    h.transport.setRecording(true)
+
+    expect(states).toHaveLength(1)
+    expect(states[0]).toMatchObject({ playing: true, recording: true })
+    expect(h.clock.start).toHaveBeenCalledTimes(1)
+    expect(h.clock.start.mock.calls[0]?.[0]).toBeCloseTo(10, 9)
+    expect(seen).toEqual([true])
+    expect(projects).toHaveLength(0)
+  })
+
+  it('records from a playing transport without restarting it, and recording off keeps it playing', () => {
+    const h = makeHarness()
+    h.transport.play()
+    h.raw.currentTime = 12
+    const loopStart = h.transport.getState().loopStart
+
+    h.transport.setRecording(true)
+    h.transport.setRecording(true) // unchanged: nothing to emit
+    h.transport.setRecording(false)
+
+    expect(h.clock.start).toHaveBeenCalledTimes(1)
+    expect(h.clock.stop).not.toHaveBeenCalled()
+    expect(states.slice(1).map((s) => [s.playing, s.recording, s.loopStart])).toEqual([
+      [true, true, loopStart],
+      [true, false, loopStart],
+    ])
+  })
+
+  it('ignores recording off while not recording', () => {
+    const h = makeHarness()
+
+    h.transport.setRecording(false)
+
+    expect(states).toHaveLength(0)
+  })
+
+  it('ends recording on stop, and tells listeners in order', () => {
+    const h = makeHarness()
+    const log: string[] = []
+    h.transport.listen({
+      recording: (on) => log.push(`recording:${on}`),
+      stopped: () => log.push('stopped'),
+    })
+    h.transport.setRecording(true)
+
+    h.transport.stop()
+
+    expect(h.transport.getState()).toMatchObject({ playing: false, recording: false })
+    expect(log).toEqual(['recording:true', 'recording:false', 'stopped'])
+    expect(states.at(-1)).toMatchObject({ playing: false, recording: false })
+    expect(states).toHaveLength(2)
+  })
+
+  it('tells listeners when play restarts from position 0, and keeps recording on', () => {
+    const h = makeHarness()
+    const log: string[] = []
+    h.transport.listen({ restarted: () => log.push('restarted') })
+    h.transport.setRecording(true)
+    log.length = 0
+
+    h.raw.currentTime = 20
+    h.transport.play()
+
+    expect(log).toEqual(['restarted'])
+    expect(h.transport.getState()).toMatchObject({ recording: true, loopStart: 20.1 })
+  })
+
+  it('reports contiguous scheduling windows to listeners, then nothing after stop', () => {
+    const h = makeHarness()
+    const windows: [number, number][] = []
+    const off = h.transport.listen({ window: (from, to) => windows.push([from, to]) })
+    h.transport.play() // Transport starts at 10.0
+
+    h.runWindows(10, 3) // callbacks at 10.0, 10.1, 10.2
+
+    expect(windows).toHaveLength(3)
+    expect(windows[0]?.[0]).toBe(10)
+    expect(windows[0]?.[1]).toBeCloseTo(10.1, 9)
+    for (let i = 1; i < windows.length; i++) expect(windows[i]?.[0]).toBe(windows[i - 1]?.[1])
+
+    h.transport.stop()
+    h.runWindows(10.3, 2)
+    off()
+    expect(windows).toHaveLength(3)
+  })
+
+  it('tells listeners the span [now, scheduledUntil) to redo on a BPM re-anchor, only while playing', () => {
+    const h = makeHarness()
+    const log: string[] = []
+    const spans: [number, number][] = []
+    h.transport.listen({
+      window: (from, to) => log.push(`window ${from.toFixed(2)}-${to.toFixed(2)}`),
+      reanchored: (from, to) => {
+        spans.push([from, to])
+        log.push(`reanchored loopStart ${h.transport.getState().loopStart.toFixed(2)}`)
+      },
+    })
+    h.transport.setBpm(100) // stopped: nothing is scheduled, so nothing to redo
+    h.transport.play() // starts at 10.0
+    h.runWindows(10, 3) // windows up to 10.3; the last ran at currentTime 10.1
+
+    h.raw.currentTime = 10.15
+    h.transport.setBpm(96)
+    h.runWindows(10.3, 1) // the next window starts where scheduling stopped
+
+    expect(spans).toHaveLength(1)
+    expect(spans[0]?.[0]).toBe(10.15)
+    expect(spans[0]?.[1]).toBeCloseTo(10.3, 9)
+    // loopStart is already the new one when listeners hear of it: 100 bpm loop 4.8 s, 0.15 s in,
+    // so 10.15 - (0.15 / 4.8) x 5.0 = 9.99375 at 96 bpm.
+    expect(log.slice(-2)).toEqual(['reanchored loopStart 9.99', 'window 10.30-10.40'])
+  })
+
   it('rejects invalid values without emitting or changing state', () => {
     const h = makeHarness()
     const before = h.transport.getState()

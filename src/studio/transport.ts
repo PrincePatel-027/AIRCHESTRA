@@ -25,9 +25,26 @@ export interface TransportClock {
   clear(eventId: number): unknown
 }
 
+/** What the recorder and playback need from the transport, without reaching into its clock. */
+export interface TransportListener {
+  /** A scheduling window: context times [from, to). Windows are contiguous while playing. */
+  window?(from: Seconds, to: Seconds): void
+  /** The transport went back to loop position 0 while already playing. */
+  restarted?(): void
+  /** The recording flag changed. */
+  recording?(on: boolean): void
+  /** The transport stopped. */
+  stopped?(): void
+  /** A BPM change re-anchored loopStart while playing: [from, to) is now up to the end of what
+   *  was already scheduled, to redo on the new grid. The next window starts at `to`. */
+  reanchored?(from: Seconds, to: Seconds): void
+}
+
 export interface StudioTransport {
   play(): void
   stop(): void
+  setRecording(on: boolean): void
+  listen(listener: TransportListener): () => void
   setMetronome(on: boolean): void
   setBpm(bpm: number): void
   setTimeSig(timeSig: readonly [number, number]): void
@@ -65,12 +82,14 @@ export function createTransport(options: {
   let run: Run | undefined
   let loopStart: Seconds = ctx.currentTime
   let metronome = false
+  let recording = false
+  let listeners: TransportListener[] = []
 
   const getState = (): TransportState => {
     const p = project.current
     return {
       playing: run !== undefined,
-      recording: false, // setRecording is TASKS L3.3
+      recording,
       bpm: p.bpm,
       timeSig: p.timeSig,
       loopBars: p.loopBars,
@@ -80,6 +99,9 @@ export function createTransport(options: {
       loopStart,
       loopDuration: loopSeconds(p),
     }
+  }
+  const notify = (call: (listener: TransportListener) => void) => {
+    for (const listener of [...listeners]) call(listener)
   }
   const emitState = () => bus.emit('transport:state', getState())
   const emitProject = () => bus.emit('project:changed', project.current)
@@ -113,8 +135,10 @@ export function createTransport(options: {
     if (run !== current) return
     const to = time + PLAYBACK_WINDOW_S
     if (to <= current.scheduledUntil) return
-    if (metronome) scheduleClicks(current, current.scheduledUntil, to)
+    const from = current.scheduledUntil
+    if (metronome) scheduleClicks(current, from, to)
     current.scheduledUntil = to
+    notify((listener) => listener.window?.(from, to))
   }
 
   // Clicks already scheduled past now follow the old settings: drop them, schedule that span again.
@@ -132,33 +156,56 @@ export function createTransport(options: {
     run = undefined
   }
 
+  // Starts the Transport from loop position 0; the caller emits transport:state.
+  const startRun = () => {
+    const restarting = run !== undefined
+    halt(ctx.currentTime)
+    const { bpm, timeSig } = project.current
+    const startTime = ctx.currentTime + TRANSPORT_START_DELAY_S
+    const countIn = metronome
+    loopStart = countIn ? startTime + (timeSig[0] * (4 / timeSig[1]) * 60) / bpm : startTime
+    const current: Run = {
+      repeatId: -1,
+      clicks: clickBus(),
+      scheduledUntil: startTime,
+      firstBeat: countIn ? -timeSig[0] : 0,
+    }
+    run = current
+    clock.start(startTime)
+    current.repeatId = clock.scheduleRepeat((time) => onWindow(current, time), PLAYBACK_WINDOW_S, 0)
+    if (restarting) notify((listener) => listener.restarted?.())
+  }
+
   return {
     play() {
-      halt(ctx.currentTime) // play() always starts from loop position 0
-      const { bpm, timeSig } = project.current
-      const startTime = ctx.currentTime + TRANSPORT_START_DELAY_S
-      const countIn = metronome
-      loopStart = countIn ? startTime + (timeSig[0] * (4 / timeSig[1]) * 60) / bpm : startTime
-      const current: Run = {
-        repeatId: -1,
-        clicks: clickBus(),
-        scheduledUntil: startTime,
-        firstBeat: countIn ? -timeSig[0] : 0,
-      }
-      run = current
-      clock.start(startTime)
-      current.repeatId = clock.scheduleRepeat(
-        (time) => onWindow(current, time),
-        PLAYBACK_WINDOW_S,
-        0,
-      )
+      startRun()
       emitState()
     },
 
     stop() {
       if (!run) return
       halt(ctx.currentTime)
+      if (recording) {
+        recording = false
+        notify((listener) => listener.recording?.(false))
+      }
+      notify((listener) => listener.stopped?.())
       emitState()
+    },
+
+    setRecording(on) {
+      if (on === recording) return
+      recording = on
+      notify((listener) => listener.recording?.(on))
+      if (on && !run) startRun() // recording from a stopped transport also plays (api.ts)
+      emitState()
+    },
+
+    listen(listener) {
+      listeners = [...listeners, listener]
+      return () => {
+        listeners = listeners.filter((l) => l !== listener)
+      }
     },
 
     setMetronome(on) {
@@ -184,6 +231,8 @@ export function createTransport(options: {
             ? now - elapsed * (after / before)
             : now - (mod(elapsed, before) / before) * after
         regrid(run)
+        const until = run.scheduledUntil
+        notify((listener) => listener.reanchored?.(now, until))
       }
       emitState()
       emitProject()

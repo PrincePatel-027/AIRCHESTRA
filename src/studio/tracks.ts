@@ -10,6 +10,10 @@ export interface StudioTracks {
   setVolume(trackId: string, volume: number): void
   arm(trackId: string | null): void
   armed(): Track | undefined // for the recorder (TASKS L3.3)
+  get(trackId: string): Track // throws for an unknown id
+  /** Replaces one track and emits project:changed once. Returns false, emitting nothing, when the
+   *  track no longer exists, so a live event for a removed track is dropped instead of thrown. */
+  edit(trackId: string, change: (track: Track) => Track): boolean
 }
 
 export function createTracks(options: {
@@ -77,6 +81,14 @@ export function createTracks(options: {
 
     armed() {
       return project.current.tracks.find((t) => t.id === armedId)
+    },
+
+    get: find,
+
+    edit(trackId, change) {
+      if (!project.current.tracks.some((t) => t.id === trackId)) return false
+      commit(project.current.tracks.map((t) => (t.id === trackId ? change(t) : t)))
+      return true
     },
   }
 }

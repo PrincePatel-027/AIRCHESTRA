@@ -36,6 +36,7 @@ function makeStudio() {
     currentTime: 3,
     destination: {},
     createGain: vi.fn(() => ({ gain: { value: 1 }, connect: vi.fn(), disconnect: vi.fn() })),
+    decodeAudioData: vi.fn(async (data: ArrayBuffer) => ({ duration: data.byteLength })),
     createOscillator: vi.fn(() => ({
       frequency: { value: 0 },
       connect: vi.fn(),
@@ -44,11 +45,15 @@ function makeStudio() {
     })),
   }
   const ctx = raw as unknown as AudioContext
+  const repeats: ((time: number) => void)[] = []
   const clock = {
     context: { rawContext: ctx },
     start: vi.fn(),
     stop: vi.fn(),
-    scheduleRepeat: vi.fn(() => 1),
+    scheduleRepeat: vi.fn((callback: (time: number) => void) => {
+      repeats.push(callback)
+      return 1
+    }),
     clear: vi.fn(),
   }
   tone.getTransport.mockReturnValue(clock)
@@ -67,7 +72,7 @@ function makeStudio() {
   } satisfies InstrumentRack
   const createInstruments = vi.fn(async () => rack)
   const studio = createStudio(ctx, { rack, createInstruments })
-  return { raw, ctx, clock, rack, createInstruments, studio }
+  return { raw, ctx, clock, rack, createInstruments, studio, repeats }
 }
 
 let states: TransportState[] = []
@@ -192,19 +197,309 @@ describe('createStudio', () => {
     expect(h.studio.addTrack('keys')).toBeNull()
   })
 
-  it('keeps the L0 stubs for TASKS L3.3-L3.8 and does not touch the rack', async () => {
+  it('records, overdubs and undoes one take at a time through the Studio', () => {
+    const h = makeStudio()
+    const track = h.studio.addTrack('keys')
+    if (!track) throw new Error('addTrack returned null below MAX_TRACKS')
+    h.studio.armTrack(track.id)
+    const notesOf = () => h.studio.getProject().tracks[0]?.notes.map((n) => n.id)
+    const keyOn = (id: string, time: number) =>
+      bus.emit('note:on', {
+        id,
+        instrument: 'keys',
+        note: 60,
+        velocity: 0.5,
+        time,
+        source: 'keyboard',
+      })
+    states = []
+
+    h.studio.setRecording(true) // stopped: it also starts playing; ctx time 3 + 0.1 start delay
+    expect(states).toHaveLength(1)
+    expect(states[0]).toMatchObject({ playing: true, recording: true, loopStart: 3.1 })
+    keyOn('a', 4.1) // loop time 4.1 - 3.1 = 1.0
+    keyOn('b', 4.6)
+    h.studio.setRecording(false)
+    keyOn('not-recorded', 5)
+    h.studio.setRecording(true)
+    keyOn('c', 5.1) // loop time 2.0
+    h.studio.setRecording(false)
+    expect(notesOf()).toEqual(['a', 'b', 'c'])
+    expect(h.studio.getProject().tracks[0]?.notes.map((n) => n.offset)).toEqual([1, 1.5, 2])
+
+    projects = []
+    h.studio.undoLastTake(track.id)
+    expect(notesOf()).toEqual(['a', 'b'])
+    expect(projects).toHaveLength(1)
+    h.studio.undoLastTake(track.id)
+    expect(notesOf()).toEqual([])
+    h.studio.undoLastTake(track.id) // nothing left: no event
+    expect(projects).toHaveLength(2)
+    expect(() => h.studio.undoLastTake('missing')).toThrow('no track with id missing')
+  })
+
+  it('stops recording when the transport stops, and stop ends the take', () => {
+    const h = makeStudio()
+    const track = h.studio.addTrack('keys')
+    if (!track) throw new Error('addTrack returned null below MAX_TRACKS')
+    h.studio.armTrack(track.id)
+    h.studio.setRecording(true)
+    bus.emit('note:on', {
+      id: 'a',
+      instrument: 'keys',
+      note: 60,
+      velocity: 0.5,
+      time: 4,
+      source: 'gesture',
+    })
+
+    h.studio.stop()
+
+    expect(h.studio.getTransport()).toMatchObject({ playing: false, recording: false })
+    h.studio.undoLastTake(track.id)
+    expect(h.studio.getProject().tracks[0]?.notes).toEqual([])
+  })
+
+  it('adds notes as one take and rejects a vocal track or repeated ids', () => {
+    const h = makeStudio()
+    const keys = h.studio.addTrack('keys')
+    const vocal = h.studio.addTrack('vocal')
+    if (!keys || !vocal) throw new Error('addTrack returned null below MAX_TRACKS')
+    const note = (id: string, offset: number) => ({
+      id,
+      note: 60,
+      velocity: 1,
+      offset,
+      recordedOffset: offset,
+    })
+    projects = []
+
+    h.studio.addNotes(keys.id, [note('h1', 0), note('h2', 0.5)])
+    h.studio.addNotes(keys.id, [])
+
+    expect(projects).toHaveLength(1)
+    expect(h.studio.getProject().tracks[0]?.notes.map((n) => n.id)).toEqual(['h1', 'h2'])
+    expect(() => h.studio.addNotes(keys.id, [note('h1', 1)])).toThrow('unique')
+    expect(() => h.studio.addNotes(keys.id, [note('x', 1), note('x', 2)])).toThrow('unique')
+    expect(() => h.studio.addNotes(vocal.id, [note('v', 0)])).toThrow('holds a clip')
+    h.studio.undoLastTake(keys.id)
+    expect(h.studio.getProject().tracks[0]?.notes).toEqual([])
+  })
+
+  it('quantizes from the recorded offset at the current bpm and emits once', () => {
+    const h = makeStudio()
+    const track = h.studio.addTrack('keys')
+    if (!track) throw new Error('addTrack returned null below MAX_TRACKS')
+    // 96 bpm: a sixteenth is 60 / 96 / 4 = 0.15625 s. 0.3125 / 0.15625 = 2 is on the grid; 0.25 is
+    // 1.6 sixteenths, so it rounds to 2 and snaps to 0.3125 (0.0625 later).
+    h.studio.addNotes(track.id, [
+      { id: 'a', note: 60, velocity: 1, offset: 0.25, recordedOffset: 0.25 },
+      { id: 'b', note: 62, velocity: 1, offset: 0.3125, recordedOffset: 0.3125 },
+    ])
+    projects = []
+
+    h.studio.quantize(track.id, 0.5)
+
+    const half = h.studio.getProject().tracks[0]
+    expect(projects).toHaveLength(1)
+    expect(half?.quantize).toBe(0.5)
+    expect(half?.notes.map((n) => n.offset)).toEqual([0.28125, 0.3125]) // 0.25 + 0.5 x 0.0625
+    h.studio.quantize(track.id, 0)
+    expect(h.studio.getProject().tracks[0]?.notes.map((n) => n.offset)).toEqual([0.25, 0.3125])
+    expect(h.studio.getProject().tracks[0]?.quantize).toBe(0)
+    expect(() => h.studio.quantize(track.id, 2)).toThrow(RangeError)
+    expect(() => h.studio.quantize('missing', 1)).toThrow('no track with id missing')
+    expect(projects).toHaveLength(2)
+  })
+
+  it('plays the stored notes each cycle through the transport windows, honouring mute and volume', () => {
+    const h = makeStudio()
+    const ons: { id: string; time: number; gain?: number; source: string }[] = []
+    unsubscribe.push(bus.on('note:on', (e) => ons.push(e)))
+    const track = h.studio.addTrack('keys')
+    if (!track) throw new Error('addTrack returned null below MAX_TRACKS')
+    // 96 bpm: a beat is 0.625 s, the 4-bar loop is 10 s. play() at ctx time 3 starts at 3.1.
+    h.studio.addNotes(track.id, [
+      { id: 'a', note: 60, velocity: 1, offset: 1.5, recordedOffset: 1.5 },
+    ])
+    h.studio.setVolume(track.id, 0.5)
+    h.studio.play()
+    const [tick] = h.repeats
+
+    tick?.(4.4) // window [3.1, 4.5): the note is at 3.1 + 1.5 = 4.6, not yet
+    tick?.(4.55) // window [4.5, 4.65): it is
+    h.studio.setMuted(track.id, true)
+    tick?.(14.55) // window [4.65, 14.65) holds the cycle-1 note at 14.6, but the track is muted
+    h.studio.setMuted(track.id, false)
+    h.studio.setVolume(track.id, 1)
+    tick?.(24.55) // window [14.65, 24.65) holds the cycle-2 note at 24.6
+
+    expect(ons.map((e) => [e.id, e.gain, e.source])).toEqual([
+      [`loop:${track.id}:a:0`, 0.5, 'loop'],
+      [`loop:${track.id}:a:2`, 1, 'loop'],
+    ])
+    expect(ons[0]?.time).toBeCloseTo(4.6, 9)
+    expect(ons[1]?.time).toBeCloseTo(24.6, 9)
+  })
+
+  // 96 bpm, 10 s loop; play() at ctx time 3 starts at 3.1. Note a: offset 1.5 -> 4.6, 0.5 s long.
+  // Note b: offset 1.375 -> 4.475, 0.5 s long. Both are emitted by the windows [3.1, 4.5), [4.5, 4.65).
+  function playTwoNotes() {
+    const h = makeStudio()
+    const log: string[] = []
+    const fmt = (kind: string, e: { id: string; time: number }) =>
+      `${kind} ${e.id} ${e.time.toFixed(3)}`
+    unsubscribe.push(
+      bus.on('note:on', (e) => log.push(fmt('on', e))),
+      bus.on('note:off', (e) => log.push(fmt('off', e))),
+      bus.on('note:cancel', (e) => log.push(fmt('cancel', e))),
+    )
+    const track = h.studio.addTrack('keys')
+    if (!track) throw new Error('addTrack returned null below MAX_TRACKS')
+    h.studio.addNotes(track.id, [
+      { id: 'a', note: 60, velocity: 1, offset: 1.5, recordedOffset: 1.5, duration: 0.5 },
+      { id: 'b', note: 62, velocity: 1, offset: 1.375, recordedOffset: 1.375, duration: 0.5 },
+    ])
+    h.studio.play()
+    const [tick] = h.repeats
+    tick?.(4.4)
+    tick?.(4.55)
+    h.raw.currentTime = 4.5 // b (4.475) has sounded, a (4.6) has not
+    return { ...h, log, track, tick, id: track.id }
+  }
+
+  it('on mute cancels the track\u2019s pending loop note and releases its sounding one at once', () => {
+    const h = playTwoNotes()
+    expect(h.log).toEqual([`on loop:${h.id}:b:0 4.475`, `on loop:${h.id}:a:0 4.600`])
+
+    h.studio.setMuted(h.id, true)
+    h.tick?.(4.75) // the next window: nothing more for the muted track
+    h.tick?.(5.2) // its note:off times 4.975 and 5.1 pass without a second note:off
+
+    expect(h.log.slice(2)).toEqual([`off loop:${h.id}:b:0 4.500`, `cancel loop:${h.id}:a:0 4.500`])
+  })
+
+  it('on removeTrack releases a one-shot that has sounded with note:off, never note:cancel', () => {
+    const h = playTwoNotes()
+    // c: a one-shot at offset 0.5 -> 3.6, played by the next window after it is added.
+    h.studio.addNotes(h.id, [{ id: 'c', note: 64, velocity: 1, offset: 0.5, recordedOffset: 0.5 }])
+    h.tick?.(13.6) // window [4.65, 13.7): cycle 1 of c at 13.6, of b at 14.475 not yet
+    h.raw.currentTime = 13.65 // c:1 sounded 0.05 s ago; a:0 and b:0 ended by their note:off
+    h.log.length = 0
+
+    h.studio.removeTrack(h.id)
+
+    expect(h.log).toEqual([`off loop:${h.id}:c:1 13.650`])
+  })
+
+  it('on restart and on stop cancels pending and releases sounding loop notes, then adds nothing', () => {
+    const h = playTwoNotes()
+
+    h.studio.play() // restart from position 0 while playing: new start 4.5 + 0.1 = 4.6
+    expect(h.log.slice(2)).toEqual([`off loop:${h.id}:b:0 4.500`, `cancel loop:${h.id}:a:0 4.500`])
+    h.tick?.(4.75) // the old run's repeat: ignored
+    const next = h.repeats[1]
+    next?.(5.9) // window [4.6, 6.0) of the new run: b at 4.6 + 1.375 = 5.975
+    h.raw.currentTime = 5.9
+
+    h.studio.stop()
+    h.studio.stop()
+    next?.(6.05) // stopped: no window
+
+    expect(h.log.slice(4)).toEqual([`on loop:${h.id}:b:0 5.975`, `cancel loop:${h.id}:b:0 5.900`])
+  })
+
+  it('on a BPM re-anchor cancels old-grid pending notes and emits the new grid once', () => {
+    const h = playTwoNotes()
+    // c: offset 1.2, added after the old grid's windows ran, so only the new grid can play it.
+    h.studio.addNotes(h.id, [{ id: 'c', note: 64, velocity: 1, offset: 1.2, recordedOffset: 1.2 }])
+    h.log.length = 0
+
+    h.studio.setBpm(120) // 0.5 s beat, 8 s loop. 1.4 s into 10 s: loopStart 4.5 - 0.14 x 8 = 3.38
+    // New grid: a 4.88, b 4.755, c 4.58. [now 4.5, scheduledUntil 4.65) holds only c.
+    expect(h.log).toEqual([`cancel loop:${h.id}:a:0 4.500`, `on loop:${h.id}:c:0:1 4.580`])
+    h.tick?.(4.75) // [4.65, 4.85): b at 4.755
+    h.tick?.(4.9) // [4.85, 5.0): a at 4.88; b's old note:off at 4.975 still ends it normally
+
+    expect(h.log.slice(2)).toEqual([
+      `on loop:${h.id}:b:0:1 4.755`,
+      `on loop:${h.id}:a:0:1 4.880`,
+      `off loop:${h.id}:b:0 4.975`, // a window emits its onsets, then the note:off events due in it
+    ])
+  })
+
+  it('keeps an emptied late-cancelled take from swallowing an undo of an older take', () => {
+    const h = makeStudio()
+    const track = h.studio.addTrack('keys')
+    if (!track) throw new Error('addTrack returned null below MAX_TRACKS')
+    const note = (id: string) => ({ id, note: 60, velocity: 1, offset: 0, recordedOffset: 0 })
+    const notesOf = () => h.studio.getProject().tracks[0]?.notes.map((n) => n.id)
+    h.studio.armTrack(track.id)
+    h.studio.addNotes(track.id, [note('h0')]) // take 1
+
+    h.studio.setRecording(true)
+    bus.emit('note:on', {
+      id: 'ghost',
+      instrument: 'keys',
+      note: 60,
+      velocity: 0.5,
+      time: 4.1,
+      source: 'gesture',
+      predicted: true,
+    })
+    h.studio.setRecording(false) // finish: take 2 is [ghost]
+    h.studio.addNotes(track.id, [note('h1')]) // take 3
+    bus.emit('note:cancel', { id: 'ghost', time: 4.16 }) // late ghost cancel empties take 2
+
+    h.studio.undoLastTake(track.id)
+    expect(notesOf()).toEqual(['h0']) // take 3
+    h.studio.undoLastTake(track.id)
+    expect(notesOf()).toEqual([]) // take 1: the emptied take 2 is gone, it does not eat this undo
+  })
+
+  it('copies the bends addNotes is given, so a later change by the caller does not reach the track', () => {
+    const h = makeStudio()
+    const track = h.studio.addTrack('sitar')
+    if (!track) throw new Error('addTrack returned null below MAX_TRACKS')
+    const bend = { at: 0.125, semitones: 1 }
+    const bends = [bend]
+    h.studio.addNotes(track.id, [
+      { id: 'n', note: 60, velocity: 1, offset: 0, recordedOffset: 0, bends },
+    ])
+
+    bend.semitones = 5
+    bends.push({ at: 0.25, semitones: 2 })
+
+    expect(h.studio.getProject().tracks[0]?.notes[0]?.bends).toEqual([{ at: 0.125, semitones: 1 }])
+  })
+
+  it('stores a vocal clip, keeps the raw take when none is passed, and decodes it once', async () => {
+    const h = makeStudio()
+    const vocal = h.studio.addTrack('vocal')
+    const keys = h.studio.addTrack('keys')
+    if (!vocal || !keys) throw new Error('addTrack returned null below MAX_TRACKS')
+    const blob = (size: number) => new Blob([new Uint8Array(size)], { type: 'audio/wav' })
+    const raw = { audio: blob(4), offset: 0, duration: 1 }
+    const corrected = { audio: blob(6), offset: 0, duration: 1 }
+    projects = []
+
+    h.studio.setClip(vocal.id, raw, raw)
+    h.studio.setClip(vocal.id, corrected) // pitch correction returns a new clip; the raw take stays
+
+    expect(projects).toHaveLength(2)
+    expect(h.studio.getProject().tracks[0]).toMatchObject({ clip: corrected, rawClip: raw })
+    expect(() => h.studio.setClip(keys.id, raw)).toThrow('only a vocal track')
+    expect(() => h.studio.setClip('missing', raw)).toThrow('no track with id missing')
+    await vi.waitFor(() => expect(h.raw.decodeAudioData).toHaveBeenCalledTimes(2))
+  })
+
+  it('keeps the L0 stubs for TASKS L3.6-L3.8 and does not touch the rack', async () => {
     const h = makeStudio()
     const track = h.studio.addTrack('keys')
     if (!track) throw new Error('addTrack returned null below MAX_TRACKS')
     states = []
     projects = []
-    const clip = { audio: new Blob([], { type: 'audio/wav' }), offset: 0, duration: 1 }
 
-    h.studio.setRecording(true)
-    h.studio.undoLastTake(track.id)
-    h.studio.quantize(track.id, 1)
-    h.studio.addNotes(track.id, [{ id: 'n1', note: 60, velocity: 1, offset: 0, recordedOffset: 0 }])
-    h.studio.setClip(track.id, clip, clip)
     h.studio.newProject('Second')
     h.studio.setExportCanvas({} as HTMLCanvasElement)
     await expect(h.studio.loadProject('p')).resolves.toBeUndefined()
