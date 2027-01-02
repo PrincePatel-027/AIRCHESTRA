@@ -3,14 +3,14 @@
 // Hints and mouse targets are the visual part and wait for the L6 design approval.
 import { bus } from '../contracts/bus'
 import { perfToAudio } from '../contracts/clock'
-import { DEFAULT_KEY, DEFAULT_SCALE, ENABLED_INSTRUMENTS } from '../contracts/constants'
+import {
+  DEFAULT_KEY,
+  DEFAULT_SCALE,
+  ENABLED_INSTRUMENTS,
+  KEYBOARD_VELOCITY,
+} from '../contracts/constants'
 import { INSTRUMENTS, degreeToMidi } from '../contracts/instruments'
 import type { Key, Midi, PlayableInstrumentId, Scale, Velocity } from '../contracts/types'
-
-// shortcut: pending KEYBOARD_VELOCITY in src/contracts/constants.ts (contract-change request on #20,
-// https://github.com/PrincePatel-027/AIRCHESTRA/issues/20#issuecomment-8257777270, Vraj's P4 = 0.8).
-// Replace this with the import when Prince adds the constant.
-export const KEYBOARD_VELOCITY_PLACEHOLDER: Velocity = 0.8
 
 // One target per key: a fixed note (tabla, drumkit) or a scale degree (keys).
 export type KeyTarget = { note: Midi } | { degree: number }
@@ -143,7 +143,7 @@ export function startKeyboard(options: KeyboardOptions): KeyboardHandle {
   const { ctx, target } = options
   const enabled = options.enabled ?? ENABLED_INSTRUMENTS
   const keyMap = options.keyMap ?? defaultKeyMap(enabled)
-  const velocity = options.velocity ?? KEYBOARD_VELOCITY_PLACEHOLDER
+  const velocity = options.velocity ?? KEYBOARD_VELOCITY
   const isModalOpen = options.isModalOpen ?? (() => false)
   const newId = options.newId ?? (() => crypto.randomUUID())
 

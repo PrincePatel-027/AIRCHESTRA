@@ -5,11 +5,10 @@ import type { Studio, Voice } from '../contracts/api'
 
 import { bus } from '../contracts/bus'
 import { perfToAudio } from '../contracts/clock'
-import { ENABLED_INSTRUMENTS } from '../contracts/constants'
+import { ENABLED_INSTRUMENTS, KEYBOARD_VELOCITY } from '../contracts/constants'
 import { INSTRUMENTS, degreeToMidi } from '../contracts/instruments'
 import type { NoteEvent, NoteOff, TransportState } from '../contracts/types'
 import {
-  KEYBOARD_VELOCITY_PLACEHOLDER,
   RESERVED_CODES,
   defaultKeyMap,
   startKeyboard,
@@ -221,11 +220,10 @@ describe('startKeyboard', () => {
     expect(ons).toEqual([])
   })
 
-  it('defaults to the placeholder velocity 0.8', () => {
+  it('defaults to the contract KEYBOARD_VELOCITY', () => {
     start({ velocity: undefined })
     down('KeyA')
-    expect(KEYBOARD_VELOCITY_PLACEHOLDER).toBe(0.8)
-    expect(ons[0].velocity).toBe(0.8)
+    expect(ons[0].velocity).toBe(KEYBOARD_VELOCITY)
   })
 
   it('plays when a button has focus', () => {
