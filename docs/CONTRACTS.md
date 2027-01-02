@@ -226,19 +226,21 @@ One typed event bus. Events and who emits them:
 
 | Event | Payload | Emitted by | Consumed by |
 |---|---|---|---|
-| `hand:frame` | `HandFrame` | vision | ui (overlay), bench |
+| `hand:frame` | `HandFrame` | vision | ui (overlay), bench, Learn (active practice only) |
 | `vision:stats` | `VisionStats` | vision | ui (debug panel), bench |
-| `note:on` | `NoteEvent` | vision, studio (loop playback), ui (keyboard) | sound, studio (recorder), ui (zone lights) |
+| `note:on` | `NoteEvent` | vision, studio (loop playback), ui (keyboard) | sound, studio (recorder), ui (zone lights), Learn (active practice only) |
 | `note:off` | `NoteOff` | vision, studio, ui (keyboard) | sound, studio |
-| `note:cancel` | `NoteCancel` | vision, studio (loop playback) | sound, studio |
+| `note:cancel` | `NoteCancel` | vision, studio (loop playback) | sound, studio, Learn (active practice only) |
 | `note:bend` | `PitchBend` | vision, studio (loop playback) | sound, studio |
 | `control` | `ControlChange` | vision | sound |
-| `hit:log` | `HitLog` | vision | bench |
+| `hit:log` | `HitLog` | vision | bench, Learn (active practice only) |
 | `transport:state` | `TransportState` | studio | ui, vision, voice |
 | `instrument:select` | `{ instrument: PlayableInstrumentId }` | ui | vision, sound |
 | `project:changed` | `Project` | studio | ui |
 | `sound:status` | `SoundStatus` | sound | ui |
 | `storage:status` | `StorageStatus` | studio | ui |
+
+Learn reads these events only during practice. Grade fresh keyboard and reactive gesture piano events directly. A predicted gesture needs a matching `hit:log` hit by ID, instrument and pitch. Discard pending strikes on cancellation, ghost, lost tracking or exercise change. Silence or elapsed time never confirms a prediction. Reference sounds stay off the student event bus.
 
 Loop playback may cancel a loop note it emitted (its id starts with `loop:`) that has not sounded yet; `time` is the cancel time.
 
