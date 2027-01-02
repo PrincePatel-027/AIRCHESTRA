@@ -190,10 +190,15 @@ describe('voice table', () => {
     expect(gain.linearRampToValueAtTime).toHaveBeenCalledWith(0, 2 + 0.03)
     expect(voice.stop).toHaveBeenCalledTimes(1)
     expect(voice.stop).toHaveBeenCalledWith(2 + 0.03)
-    // Unchanged by the MAX_VOICES fix (#72 case): a cancel after note:off does not reach the fading voice.
+    // Replaces the old "a cancel after note:off does not reach the fading voice" check, which asserted the #72 bug
+    // (8288421469 item 1): a cancel after note:off now reaches the fading voice. This one lands after the start and
+    // before the release ramp, so it fades from the held level over GHOST_FADE_MS, ending before the release would.
     voices.cancel({ id: 'n1', time: 1.5 })
-    expect(voice.stop).toHaveBeenCalledTimes(1)
-    expect(gain.linearRampToValueAtTime).toHaveBeenCalledTimes(1)
+    expect(gain.setValueAtTime).toHaveBeenLastCalledWith(0.6, 1.5)
+    expect(gain.linearRampToValueAtTime).toHaveBeenLastCalledWith(0, 1.5 + FADE_S)
+    expect(voice.stop).toHaveBeenLastCalledWith(1.5 + FADE_S)
+    voices.cancel({ id: 'n1', time: 1.5 })
+    expect(voice.stop).toHaveBeenCalledTimes(2)
   })
 
   it('release before the voice starts begins at its start; a past release begins now', () => {
@@ -337,5 +342,128 @@ describe('voice table', () => {
     const pad: ScheduledVoice = { ...voice, detune: undefined }
     voices.add(pad)
     expect(() => voices.bend({ instrument: 'tabla', semitones: 1, time: 2 })).not.toThrow()
+  })
+
+  // 8288421469 item 1, #72 review 8281794864: a note:cancel that follows its note:off must still reach the voice.
+  describe('cancel after note:off', () => {
+    it('#72 case: keys tap onset 0.535, note:off 0.560, cancel 0.411 stops at the start and never sounds', () => {
+      const { clock, voices } = table(0.411)
+      const { voice, gain } = fakeVoice('k1', 0.535, 'keys', 0.641)
+      voices.add(voice)
+      voices.release({ id: 'k1', time: 0.56 }) // note:off first, as #72 emits it
+      voices.cancel({ id: 'k1', time: 0.411 })
+      expect(voice.stop).toHaveBeenLastCalledWith(0.535)
+      // No ramp beyond the release's own: the source is stopped at its start, so that ramp is never heard.
+      expect(gain.linearRampToValueAtTime).toHaveBeenCalledTimes(1)
+      clock.now = 0.534
+      expect(voices.size).toBe(1)
+      clock.now = 0.535
+      expect(voices.size).toBe(0)
+    })
+
+    it('a cancel exactly at the start is also silent', () => {
+      const { voices } = table(0.411)
+      const { voice, gain } = fakeVoice('k1', 0.535, 'keys')
+      voices.add(voice)
+      voices.release({ id: 'k1', time: 0.56 })
+      voices.cancel({ id: 'k1', time: 0.535 })
+      expect(voice.stop).toHaveBeenLastCalledWith(0.535)
+      expect(gain.linearRampToValueAtTime).toHaveBeenCalledTimes(1)
+    })
+
+    it('a cancel inside a running release ramps from the level reached and ends sooner than the release', () => {
+      const { clock, voices } = table(1)
+      const { voice, gain } = fakeVoice('n1', 1, 'keys', 0.6)
+      voices.add(voice)
+      voices.release({ id: 'n1', time: 2 }) // 2 -> 2.03
+      clock.now = 2.01
+      voices.cancel({ id: 'n1', time: 1.9 }) // already past: from now
+      expect(gain.cancelScheduledValues).toHaveBeenLastCalledWith(2.01)
+      const [held, at] = gain.setValueAtTime.mock.lastCall ?? []
+      expect(held).toBeCloseTo(0.6 * (2 / 3)) // 10 of the release's 30 ms gone
+      expect(at).toBe(2.01)
+      expect(gain.linearRampToValueAtTime).toHaveBeenLastCalledWith(0, 2.01 + FADE_S)
+      expect(voice.stop).toHaveBeenLastCalledWith(2.01 + FADE_S)
+      expect(2.01 + FADE_S).toBeLessThan(2.03)
+    })
+
+    it('a cancel ahead of now inside a running release follows the ramp to its time, with no step', () => {
+      const { clock, voices } = table(1)
+      const { voice, gain } = fakeVoice('n1', 1, 'keys', 0.6)
+      voices.add(voice)
+      voices.release({ id: 'n1', time: 2 }) // 2 -> 2.03
+      clock.now = 2.005
+      voices.cancel({ id: 'n1', time: 2.01 })
+      expect(gain.cancelScheduledValues).toHaveBeenLastCalledWith(2.005)
+      const [held, at] = gain.setValueAtTime.mock.lastCall ?? []
+      expect(held).toBeCloseTo(0.6 * (25 / 30))
+      expect(at).toBe(2.005)
+      const ramps = gain.linearRampToValueAtTime.mock.calls.slice(1)
+      expect(ramps).toHaveLength(2)
+      expect(ramps[0][0]).toBeCloseTo(0.6 * (20 / 30))
+      expect(ramps[0][1]).toBe(2.01)
+      expect(ramps[1]).toEqual([0, 2.01 + FADE_S])
+      expect(voice.stop).toHaveBeenLastCalledWith(2.01 + FADE_S)
+    })
+
+    it('a cancel never lengthens a release that ends sooner than GHOST_FADE_MS from the cancel', () => {
+      const { clock, voices } = table(1)
+      const { voice, gain } = fakeVoice('n1', 1, 'keys', 0.6)
+      voices.add(voice)
+      voices.release({ id: 'n1', time: 2 }) // 2 -> 2.03
+      clock.now = 2.02
+      voices.cancel({ id: 'n1', time: 2.02 })
+      expect(gain.linearRampToValueAtTime).toHaveBeenCalledTimes(1)
+      expect(voice.stop).toHaveBeenCalledTimes(1)
+      expect(voice.stop).toHaveBeenCalledWith(2.03)
+    })
+
+    it('release then cancel of an id already removed (onended) is a no-op', () => {
+      const { voices } = table(0)
+      const { voice, gain } = fakeVoice('n1', 1)
+      voices.add(voice)
+      voices.release({ id: 'n1', time: 2 })
+      voices.remove('n1')
+      voices.cancel({ id: 'n1', time: 0.5 })
+      expect(voice.stop).toHaveBeenCalledTimes(1)
+      expect(gain.linearRampToValueAtTime).toHaveBeenCalledTimes(1)
+    })
+
+    it('a reused id: the cancel reaches the new note only, never the old one still fading under it', () => {
+      const { voices } = table(1)
+      const old = fakeVoice('r', 2)
+      voices.add(old.voice)
+      voices.release({ id: 'r', time: 2.5 }) // old fades 2.5 -> 2.53
+      const next = fakeVoice('r', 3)
+      voices.add(next.voice)
+      voices.cancel({ id: 'r', time: 1 })
+      voices.cancel({ id: 'r', time: 1 })
+      expect(next.voice.stop).toHaveBeenCalledTimes(1)
+      expect(next.voice.stop).toHaveBeenCalledWith(3)
+      expect(old.voice.stop).toHaveBeenCalledTimes(1)
+      expect(old.voice.stop).toHaveBeenCalledWith(2.5 + 0.03)
+    })
+
+    it('at MAX_VOICES: a released voice that was stolen is not reached again by its cancel', () => {
+      const { clock, voices, made } = full(2)
+      voices.release({ id: 'n0', time: 2 }) // 2 -> 2.03
+      clock.now = 2.005
+      voices.add(made[32].voice) // steals n0: 2.005 -> 2.02
+      const { gain, voice } = made[0]
+      const ramps = gain.linearRampToValueAtTime.mock.calls.length
+      voices.cancel({ id: 'n0', time: 2.005 })
+      expect(gain.linearRampToValueAtTime).toHaveBeenCalledTimes(ramps)
+      expect(voice.stop).toHaveBeenLastCalledWith(2.005 + FADE_S)
+      expect(voices.size).toBe(MAX_VOICES)
+    })
+
+    it('at MAX_VOICES: a voice cancelled after note:off stays counted until its shorter stop', () => {
+      const { clock, voices } = full(2)
+      voices.release({ id: 'n0', time: 2 }) // stop at 2.03
+      voices.cancel({ id: 'n0', time: 2 }) // shortened to 2.015
+      expect(voices.size).toBe(MAX_VOICES)
+      clock.now = 2.015
+      expect(voices.size).toBe(MAX_VOICES - 1)
+    })
   })
 })
